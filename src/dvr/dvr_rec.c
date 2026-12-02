@@ -151,7 +151,7 @@ dvr_rec_subscribe(dvr_entry_t *de)
   }
 
   pro = de->de_config->dvr_profile;
-  prch = malloc(sizeof(*prch));
+  prch = tvh_malloc(sizeof(*prch));
   profile_chain_init(prch, pro, de->de_channel, 1);
   if (profile_chain_open(prch, &de->de_config->dvr_muxcnf, NULL, 0, 0)) {
     profile_chain_close(prch);
@@ -1073,6 +1073,26 @@ static htsstr_substitute_t dvr_subs_postproc_info[] = {
   { .id = NULL, .getval = NULL }
 };
 
+/*
+ * The directory of an entry is set by its owner, who may not be an admin:
+ * a "." or ".." component becomes "_" or "__".
+ */
+static void dvr_directory_confine(char *s)
+{
+  char *c = s, *e;
+  size_t n;
+
+  while (*c) {
+    e = strchr(c, '/');
+    n = e ? (size_t)(e - c) : strlen(c);
+    if ((n == 1 && c[0] == '.') || (n == 2 && c[0] == '.' && c[1] == '.'))
+      memset(c, '_', n);
+    if (e == NULL)
+      break;
+    c = e + 1;
+  }
+}
+
 static char *dvr_find_last_path_component(char *path)
 {
   char *res, *p;
@@ -1181,6 +1201,7 @@ pvr_generate_filename(dvr_entry_t *de, const streaming_start_t *ss)
     while (j > 0 && s[j-1] == '/')
       j--;
     s[j] = '\0';
+    dvr_directory_confine(s);
     snprintf(path + l, sizeof(path) - l, "%s", s);
     snprintf(path + l + j, sizeof(path) - (l + j), "/%s", filename);
   }
@@ -1300,7 +1321,7 @@ cut1:
     tvhdebug(LS_DVR, "Overwrite protection, file \"%s\" exists", path);
 
     free(lastpath);
-    lastpath = strdup(path);
+    lastpath = tvh_strdup(path);
     tally++;
   }
 
@@ -1747,7 +1768,7 @@ dvr_thread(void *aux)
   if (!dvr_thread_global_lock(de, &run))
     return NULL;
   comm_skip = de->de_config->dvr_skip_commercials;
-  postproc  = de->de_config->dvr_postproc ? strdup(de->de_config->dvr_postproc) : NULL;
+  postproc  = de->de_config->dvr_postproc ? tvh_strdup(de->de_config->dvr_postproc) : NULL;
   running_disabled = dvr_entry_get_epg_running(de) <= 0;
   real_start = dvr_entry_get_start_time(de, 0);
   tvhtrace(LS_DVR, "%s - recoding thread started for \"%s\"",
