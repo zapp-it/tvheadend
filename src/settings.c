@@ -230,7 +230,7 @@ hts_settings_load_one(const char *filename)
   size = fb_size(fp);
 
   /* Load data */
-  mem    = malloc(size+1);
+  mem    = tvh_malloc(size+1);
   n      = fb_read(fp, mem, size);
   if (n >= 0) mem[n] = 0;
 
@@ -383,20 +383,15 @@ hts_settings_remove(const char *pathfmt, ...)
 {
   char fullpath[PATH_MAX];
   va_list ap;
-  struct stat st;
 
   va_start(ap, pathfmt);
   _hts_settings_buildpath(fullpath, sizeof(fullpath),
                           pathfmt, ap, settingspath);
   va_end(ap);
-  if (stat(fullpath, &st) == 0) {
-    if (S_ISDIR(st.st_mode))
-      rmtree(fullpath);
-    else {
-      unlink(fullpath);
-      while (rmdir(dirname(fullpath)) == 0);
-    }
-  }
+  if (unlink(fullpath) == 0)
+    while (rmdir(dirname(fullpath)) == 0);
+  else if (errno == EISDIR || errno == EPERM)
+    rmtree(fullpath);
 }
 
 /**

@@ -25,6 +25,7 @@
 #include <sys/stat.h>
 #include <sys/types.h>
 #include <dirent.h>
+#include <fcntl.h>
 #include <unistd.h>
 #include <ctype.h>
 #include <signal.h>
@@ -415,7 +416,7 @@ sbuf_alloc_(sbuf_t *sb, int len)
 {
   if(sb->sb_data == NULL) {
     sb->sb_size = len * 4 > 4000 ? len * 4 : 4000;
-    sb->sb_data = malloc(sb->sb_size);
+    sb->sb_data = tvh_malloc(sb->sb_size);
     return;
   } else {
     sb->sb_size += len * 4;
@@ -642,7 +643,7 @@ int
 makedirs ( int subsys, const char *inpath, int mode,
            int mstrict, gid_t gid, uid_t uid )
 {
-  int err, ok;
+  int err, ok, fd;
   size_t x;
   struct stat st;
   char *path;
@@ -658,13 +659,18 @@ makedirs ( int subsys, const char *inpath, int mode,
     if (path[x] == '/' || !path[x]) {
       path[x] = 0;
       if (stat(path, &st)) {
-        err = mkdir(path, mode);
+        fd = -1;
+        err = mkdir(path, mode | S_IRUSR); /* readable for open() */
+        if (!err) {
+          fd = open(path, O_RDONLY | O_DIRECTORY | O_NOFOLLOW);
+          err = fd < 0;
+        }
         if (!err && gid != -1 && uid != -1)
-          err = chown(path, uid, gid);
-        if (!err && !stat(path, &st) &&
+          err = fchown(fd, uid, gid);
+        if (!err && !fstat(fd, &st) &&
             FILE_MODE_BITS(mode) != FILE_MODE_BITS(st.st_mode)) {
-          err = chmod(path, mode); /* override umode */
-          if (!mstrict) {
+          err = fchmod(fd, mode); /* override umode */
+          if (err && !mstrict) {
             err = 0;
             tvhwarn(subsys, "Unable to change directory permissions "
                             "to \"%o\" for \"%s\" (keeping \"%o\")",
@@ -672,6 +678,8 @@ makedirs ( int subsys, const char *inpath, int mode,
             mode = FILE_MODE_BITS(st.st_mode);
           }
         }
+        if (fd >= 0)
+          close(fd);
         tvhtrace(subsys, "Creating directory \"%s\" with octal permissions "
                          "\"%o\" gid %d uid %d", path, mode, gid, uid);
       } else {
@@ -690,34 +698,45 @@ makedirs ( int subsys, const char *inpath, int mode,
   return 0;
 }
 
+/* Empty the directory open on fd, which is closed on return */
+static int
+rmtree_fd ( int fd )
+{
+  int err = 0, sub;
+  struct dirent *de;
+  DIR *dir = fdopendir(fd);
+  if (!dir) {
+    close(fd);
+    return -1;
+  }
+  while ((de = readdir(dir)) != NULL) {
+    if (!strcmp("..", de->d_name) || !strcmp(".", de->d_name))
+      continue;
+    if (unlinkat(fd, de->d_name, 0) == 0)
+      continue;
+    /* EPERM is what POSIX specifies for a directory, EISDIR is Linux */
+    if (errno != EISDIR && errno != EPERM) {
+      err = -1;
+      break;
+    }
+    sub = openat(fd, de->d_name, O_RDONLY | O_DIRECTORY | O_NOFOLLOW);
+    if (sub < 0 || rmtree_fd(sub) ||
+        unlinkat(fd, de->d_name, AT_REMOVEDIR)) {
+      err = -1;
+      break;
+    }
+  }
+  closedir(dir);
+  return err;
+}
+
 int
 rmtree ( const char *path )
 {
-  int err = 0;
-  struct dirent de, *der;
-  struct stat st;
-  char buf[PATH_MAX];
-  DIR *dir = opendir(path);
-  if (!dir) return -1;
-  while (!readdir_r(dir, &de, &der) && der) {
-    if (!strcmp("..", de.d_name) || !strcmp(".", de.d_name))
-      continue;
-    if (snprintf(buf, sizeof(buf), "%s/%s", path, de.d_name) >= sizeof(buf)) {
-        err = -ENAMETOOLONG;
-        break;
-    }
-    err = stat(buf, &st);
-    if (err) break;
-    if (S_ISDIR(st.st_mode))
-      err = rmtree(buf);
-    else
-      err = unlink(buf);
-    if (err) break;
-  }
-  closedir(dir);
-  if (!err)
-    err = rmdir(path);
-  return err;
+  int fd = open(path, O_RDONLY | O_DIRECTORY);
+  if (fd < 0 || rmtree_fd(fd))
+    return -1;
+  return rmdir(path);
 }
 
 char *
@@ -728,7 +747,7 @@ regexp_escape(const char* str)
   if (!str)
     return NULL;
   a = str;
-  b = tmp = malloc(strlen(str) * 2);
+  b = tmp = tvh_malloc(strlen(str) * 2);
   while (*a) {
     switch (*a) {
       case '?':
@@ -766,7 +785,7 @@ char to_hex(char code) {
    http://www.geekhideout.com/urlcode.shtml */
 char *url_encode(const char *str)
 {
-  char *buf = malloc(strlen(str) * 3 + 1), *pbuf = buf;
+  char *buf = tvh_malloc(strlen(str) * 3 + 1), *pbuf = buf;
   while (*str) {
     if (isalnum(*str) || *str == '-' || *str == '_' || *str == '.' || *str == '~')
       *pbuf++ = *str;
@@ -961,7 +980,7 @@ deferred_unlink(const char *filename, const char *rootdir)
       return -ENOMEM;
     }
     du->filename = s;
-    du->rootdir = strdup(rootdir);
+    du->rootdir = tvh_strdup(rootdir);
     dvr_cutpoint_delete_files (filename);
     tasklet_arm_alloc(deferred_unlink_dir_cb, du);
   }
