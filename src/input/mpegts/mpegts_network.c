@@ -239,6 +239,13 @@ const idclass_t mpegts_network_class =
     },
     {
       .type     = PT_BOOL,
+      .id       = "dvbi_map_after_scan",
+      .name     = N_("Map imported services after scanning"),
+      .off      = offsetof(mpegts_network_t, mn_dvbi_map_after_scan),
+      .opts     = PO_HIDDEN | PO_NOUI,
+    },
+    {
+      .type     = PT_BOOL,
       .id       = "epgauto_default",
       .name     = N_("Auto-map EPG source on new channels"),
       .desc     = N_("Initial value of the channel option \"Automatically "
@@ -404,12 +411,15 @@ mpegts_network_bouquet_update(void *aux)
     return;
   if (!mn->mn_bouquet_comment(mn, buf, sizeof(buf)))
     bouquet_change_comment(bq, buf, 1);
-  LIST_FOREACH(mm, &mn->mn_muxes, mm_network_link)
+  LIST_FOREACH(mm, &mn->mn_muxes, mm_network_link) {
+    if (mn->mn_dvbi_map_after_scan && !mm->mm_scan_first)
+      continue;
     LIST_FOREACH(ms, &mm->mm_services, s_dvb_mux_link) {
       chnum = ms->s_channel_number((service_t *)ms);
       bouquet_add_service(bq, (service_t *)ms, chnum, NULL);
       seen++;
     }
+  }
   bouquet_completed(bq, seen);
 }
 
