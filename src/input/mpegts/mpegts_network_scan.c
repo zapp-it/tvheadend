@@ -223,6 +223,10 @@ mpegts_network_scan_mux_done0
     idnode_changed(&mm->mm_id);
   }
 
+  if ((result == MM_SCAN_OK || result == MM_SCAN_PARTIAL) &&
+      mn->mn_dvbi_map_after_scan)
+    mpegts_network_bouquet_trigger(mn, 0);
+
   /* Re-enable? */
   if (weight > 0)
     mpegts_network_scan_queue_add(mm, weight, mm->mm_scan_flags, 10);

@@ -103,7 +103,7 @@ iptv_service_channel_epgid ( service_t *s )
 {
   iptv_service_t   *is = (iptv_service_t *)s;
   iptv_mux_t       *im = (iptv_mux_t *)is->s_dvb_mux;
-  return im->mm_iptv_epgid;
+  return im->mm_iptv_epgid && *im->mm_iptv_epgid ? im->mm_iptv_epgid : NULL;
 }
 
 static htsmsg_t *
@@ -111,7 +111,8 @@ iptv_service_channel_tags ( service_t *s )
 {
   iptv_service_t   *is = (iptv_service_t *)s;
   iptv_mux_t       *im = (iptv_mux_t *)is->s_dvb_mux;
-  char             *p = im->mm_iptv_tags, *x;
+  char             *tags = im->mm_iptv_tags ? tvh_strdup(im->mm_iptv_tags) : NULL;
+  char             *p = tags, *x;
   htsmsg_t         *r = NULL;
   if (p) {
     r = htsmsg_create_list();
@@ -123,6 +124,7 @@ iptv_service_channel_tags ( service_t *s )
       if (*x)
         htsmsg_add_str(r, NULL, x);
     }
+    free(tags);
   }
   return r;
 }
@@ -147,6 +149,11 @@ iptv_service_create0
   is->s_channel_icon   = iptv_service_channel_icon;
   is->s_channel_epgid  = iptv_service_channel_epgid;
   is->s_channel_tags   = iptv_service_channel_tags;
+
+  if (!conf && im->mm_iptv_service_type_override > 0) {
+    is->s_type_user = im->mm_iptv_service_type_override - 1;
+    idnode_changed(&is->s_id);
+  }
 
   /* Set default service name */
   if (!is->s_dvb_svcname || !*is->s_dvb_svcname)

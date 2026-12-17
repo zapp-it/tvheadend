@@ -125,6 +125,13 @@ const idclass_t iptv_mux_class =
       .opts     = PO_ADVANCED
     },
     {
+      .type     = PT_INT,
+      .id       = "dvbi_service_type",
+      .name     = N_("Imported service type override"),
+      .off      = offsetof(iptv_mux_t, mm_iptv_service_type_override),
+      .opts     = PO_HIDDEN | PO_NOUI
+    },
+    {
       .type     = PT_STR,
       .id       = "iptv_url",
       .name     = N_("URL"),
@@ -389,6 +396,8 @@ iptv_mux_create0 ( iptv_network_t *in, const char *uuid, htsmsg_t *conf )
   iptv_mux_t *im =
     mpegts_mux_create(iptv_mux, uuid, (mpegts_network_t*)in,
                       MPEGTS_ONID_NONE, MPEGTS_TSID_NONE, conf);
+  if (!im)
+    return NULL;
 
   /* Callbacks */
   im->mm_display_name     = iptv_mux_display_name;

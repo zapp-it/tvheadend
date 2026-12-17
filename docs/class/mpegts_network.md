@@ -17,6 +17,22 @@ supports several different types of network.
 
 ---
 
+## Import DVB-I
+
+In the classic web interface, **Import DVB-I** uploads a DVB-I 2024
+ServiceList and creates a separate IPTV network. RTSP and multicast
+transport streams are supported. The importer also reads WBA Tvheadend
+metadata for channel numbers, tags, EPG IDs, icons, interfaces, streaming
+priority, RTCP, retransmission URLs and service type overrides.
+
+The network's bouquet maps services to channels after the mux scan
+succeeds, including Tvheadend's partial-success result. EPG IDs are
+matched against available EPG grabber channels; the import does not
+create EPG data. The provider service name remains the name reported by
+the stream. Remote timeshift is not imported.
+
+---
+
 ## Network types
 
 [Return to the index](class/mpegts_network)
