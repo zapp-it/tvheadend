@@ -1,0 +1,45 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>DVB-I parser tests</title>
+<pre id="result">Running.</pre>
+<script>
+var tvheadend = {};
+function _(text) { return text; }
+</script>
+<script src="../src/webui/static/app/mpegts.js"></script>
+<script>
+var xml = '<ServiceList xmlns="urn:dvb:metadata:servicediscovery:2024" ' +
+  'xmlns:t="urn:wba:tvheadend:2026"><Name>Test</Name><Service>' +
+  '<UniqueIdentifier>urn:test:1</UniqueIdentifier><ServiceName>Channel</ServiceName>' +
+  '<ServiceInstance id="one"><RTSPDeliveryParameters>' +
+  '<RTSPURL>rtsp://127.0.0.1/test</RTSPURL></RTSPDeliveryParameters>' +
+  '</ServiceInstance></Service><t:Channel serviceRef="urn:test:1" instanceId="one">' +
+  '<t:number>42</t:number><t:muxstreamingpriority>3</t:muxstreamingpriority>' +
+  '<t:muxrtcp>true</t:muxrtcp><t:servicetypeoverride>2</t:servicetypeoverride>' +
+  '<t:channelremotetimeshift>true</t:channelremotetimeshift>' +
+  '<t:tags><t:tag>One</t:tag><t:tag>Two</t:tag></t:tags>' +
+  '</t:Channel></ServiceList>';
+var failures = [];
+
+function check(name, condition) {
+  if (!condition) failures.push(name);
+}
+function rejects(name, input) {
+  try { tvheadend.parseDvbi(input); failures.push(name); } catch (error) {}
+}
+
+var data = tvheadend.parseDvbi(xml);
+check('metadata', data.entries.length === 1 && data.entries[0].channel_number === '42' &&
+  data.entries[0].spriority === 3 && data.entries[0].iptv_send_reports === 1 &&
+  data.entries[0].dvbi_service_type === 3 && data.entries[0].iptv_tags === 'One\nTwo' &&
+  data.remote);
+check('namespace prefix', tvheadend.parseDvbi(xml.replace(/xmlns:t=/g, 'xmlns:alt=')
+  .replace(/<t:/g, '<alt:').replace(/<\/t:/g, '</alt:')).entries.length === 1);
+rejects('malformed XML', xml.replace('</ServiceList>', '</Invalid>'));
+rejects('unmatched reference', xml.replace('serviceRef="urn:test:1"', 'serviceRef="missing"'));
+rejects('duplicate reference', xml.replace(/(<t:Channel[\s\S]*?<\/t:Channel>)/, '$1$1'));
+rejects('invalid boolean', xml.replace('<t:muxrtcp>true', '<t:muxrtcp>maybe'));
+rejects('unsupported delivery', xml.replace(/RTSPDeliveryParameters/g, 'UnknownDelivery'));
+document.getElementById('result').textContent = failures.length ?
+  'FAILED: ' + failures.join(', ') : 'PASS';
+</script>

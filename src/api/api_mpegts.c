@@ -22,6 +22,10 @@
 #include "htsmsg.h"
 #include "api.h"
 #include "input.h"
+#if ENABLE_IPTV
+#include "bouquet.h"
+#include "url.h"
+#endif
 #if ENABLE_MPEGTS_DVB
 #include "input/mpegts/scanfile.h"
 #endif
@@ -130,6 +134,141 @@ api_mpegts_network_create
 
   return err;
 }
+
+#if ENABLE_IPTV
+static int
+api_mpegts_network_import_dvbi
+  ( access_t *perm, void *opaque, const char *op, htsmsg_t *args, htsmsg_t **resp )
+{
+  static const char *string_fields[] = {
+    "iptv_url", "iptv_muxname", "iptv_sname", "channel_number",
+    "iptv_icon", "iptv_epgid", "iptv_interface", "iptv_ret_url",
+    "iptv_tags", NULL
+  };
+  static const char *integer_fields[] = {
+    "spriority", "iptv_send_reports", "enabled", "dvbi_service_type", NULL
+  };
+  const char *name = htsmsg_get_str(args, "name"), *s;
+  char *end;
+  htsmsg_t *entries = htsmsg_get_list(args, "entries"), *entry, *conf;
+  htsmsg_field_t *f;
+  mpegts_network_t *mn;
+  mpegts_mux_t *mm;
+  bouquet_t *bq;
+  url_t url;
+  int i, count = 0, value, err = EINVAL;
+  long channel_number;
+  char source[128];
+
+  if (!name || !*name || !entries)
+    return EINVAL;
+
+  HTSMSG_FOREACH(f, entries) {
+    entry = htsmsg_field_get_map(f);
+    if (!entry || !(s = htsmsg_get_str(entry, "iptv_url")) ||
+        (!strncasecmp(s, "rtsp://", 7) && !s[7]) ||
+        (strncasecmp(s, "rtsp://", 7) && strncasecmp(s, "rtsps://", 8) &&
+         strncasecmp(s, "rtp://", 6) && strncasecmp(s, "udp://", 6)))
+      return EINVAL;
+    urlinit(&url);
+    i = urlparse(s, &url);
+    if (i || !url.host || !*url.host) {
+      urlreset(&url);
+      return EINVAL;
+    }
+    urlreset(&url);
+    if (!(s = htsmsg_get_str(entry, "iptv_sname")) || !*s)
+      return EINVAL;
+    for (i = 0; string_fields[i]; i++)
+      if (!htsmsg_get_str(entry, string_fields[i]))
+        return EINVAL;
+    s = htsmsg_get_str(entry, "channel_number");
+    if (!*s || strspn(s, "0123456789") != strlen(s))
+      return EINVAL;
+    errno = 0;
+    channel_number = strtol(s, &end, 10);
+    if (errno || *end || channel_number < 0 || channel_number > 999999)
+      return EINVAL;
+    s = htsmsg_get_str(entry, "iptv_ret_url");
+    if (*s) {
+      if (strncasecmp(s, "rtsp://", 7) && strncasecmp(s, "rtsps://", 8))
+        return EINVAL;
+      urlinit(&url);
+      i = urlparse(s, &url);
+      if (i || !url.host || !*url.host) {
+        urlreset(&url);
+        return EINVAL;
+      }
+      urlreset(&url);
+    }
+    for (i = 0; integer_fields[i]; i++)
+      if (htsmsg_get_s32(entry, integer_fields[i], &value))
+        return EINVAL;
+    value = htsmsg_get_s32_or_default(entry, "enabled", -1);
+    if (value < 0 || value > 1)
+      return EINVAL;
+    value = htsmsg_get_s32_or_default(entry, "iptv_send_reports", -1);
+    if (value < 0 || value > 1)
+      return EINVAL;
+    value = htsmsg_get_s32_or_default(entry, "dvbi_service_type", -1);
+    if (value < 0 || value > 7 || ++count > 10000)
+      return EINVAL;
+  }
+  if (!count)
+    return EINVAL;
+
+  tvh_mutex_lock(&global_lock);
+  conf = htsmsg_create_map();
+  htsmsg_add_str(conf, "networkname", name);
+  htsmsg_add_bool(conf, "enabled", 0);
+  htsmsg_add_bool(conf, "bouquet", 1);
+  htsmsg_add_bool(conf, "dvbi_map_after_scan", 1);
+  mn = mpegts_network_build("iptv_network", conf);
+  htsmsg_destroy(conf);
+  if (!mn)
+    goto done;
+
+  HTSMSG_FOREACH(f, entries) {
+    entry = htsmsg_field_get_map(f);
+    conf = htsmsg_create_map();
+    for (i = 0; string_fields[i]; i++)
+      if ((s = htsmsg_get_str(entry, string_fields[i])) != NULL)
+        htsmsg_add_str(conf, string_fields[i], s);
+    for (i = 0; integer_fields[i]; i++)
+      htsmsg_add_s32(conf, integer_fields[i],
+                     htsmsg_get_s32_or_default(entry, integer_fields[i], 0));
+    mm = mn->mn_mux_create2(mn, conf);
+    htsmsg_destroy(conf);
+    if (!mm)
+      goto rollback;
+    idnode_changed(&mm->mm_id);
+  }
+
+  if (mn->mn_bouquet_source(mn, source, sizeof(source)) ||
+      !(bq = bouquet_find_by_source(name, source, 1)))
+    goto rollback;
+  bq->bq_enabled = 1;
+  bq->bq_maptoch = 1;
+  bq->bq_mapmergename = 1;
+  bq->bq_mapnolcn = 1;
+  bq->bq_chtag = 0;
+  idnode_changed(&bq->bq_id);
+  mn->mn_enabled = 1;
+  idnode_changed(&mn->mn_id);
+  mpegts_network_bouquet_trigger(mn, 0);
+  mpegts_network_scan(mn);
+  api_idnode_create(resp, &mn->mn_id);
+  htsmsg_add_s32(*resp, "imported", count);
+  err = 0;
+  goto done;
+
+rollback:
+  mn->mn_delete(mn, 1);
+done:
+  tvh_mutex_unlock(&global_lock);
+  return err;
+}
+#endif
 
 static int
 api_mpegts_network_scan
@@ -418,6 +557,9 @@ api_mpegts_init ( void )
     { "mpegts/network/class",      ACCESS_ADMIN, api_idnode_class, (void*)&mpegts_network_class },
     { "mpegts/network/builders",   ACCESS_ADMIN, api_mpegts_network_builders, NULL },
     { "mpegts/network/create",     ACCESS_ADMIN, api_mpegts_network_create,   NULL },
+#if ENABLE_IPTV
+    { "mpegts/network/import_dvbi", ACCESS_ADMIN, api_mpegts_network_import_dvbi, NULL },
+#endif
     { "mpegts/network/mux_class",  ACCESS_ADMIN, api_mpegts_network_muxclass, NULL },
     { "mpegts/network/mux_create", ACCESS_ADMIN, api_mpegts_network_muxcreate, NULL },
     { "mpegts/network/scan",       ACCESS_ADMIN, api_mpegts_network_scan, NULL },
