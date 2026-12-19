@@ -127,7 +127,7 @@ export interface EditorModeHandle {
    * editor renders the same view-level the grid is filtered to. At
    * phone width the grid itself shows Basic, the editor does not.
    */
-  gridRef: Ref<{ editorLevel: UiLevel } | null>
+  gridRef: Ref<{ editorLevel: UiLevel; store?: { fetch: () => Promise<void> } } | null>
   editorLevel: ComputedRef<UiLevel>
   /**
    * Active field-list — switches between createList (in create mode)

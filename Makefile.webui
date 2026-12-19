@@ -145,6 +145,7 @@ JAVASCRIPT += $(ROOTPATH)/app/codec.js
 endif
 JAVASCRIPT += $(ROOTPATH)/app/esfilter.js
 ifeq ($(CONFIG_MPEGTS), yes)
+JAVASCRIPT += $(ROOTPATH)/app/dvbi.js
 JAVASCRIPT += $(ROOTPATH)/app/mpegts.js
 endif
 ifeq ($(CONFIG_TIMESHIFT), yes)

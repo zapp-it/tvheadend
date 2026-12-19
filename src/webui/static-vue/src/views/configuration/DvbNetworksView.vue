@@ -31,22 +31,46 @@
  * POSTs uuids to `api/mpegts/network/scan`, server iterates and
  * triggers `mn_scan` per row (`api_mpegts.c:135-167`).
  */
-import { ref } from 'vue'
+import { computed, ref } from 'vue'
+import Dialog from 'primevue/dialog'
 import IdnodeGrid from '@/components/IdnodeGrid.vue'
 import IdnodeEditor from '@/components/IdnodeEditor.vue'
 import IdnodePickClassDialog from '@/components/IdnodePickClassDialog.vue'
 import ActionMenu from '@/components/ActionMenu.vue'
 import BooleanCell from '@/components/BooleanCell.vue'
-import { Radar } from 'lucide-vue-next'
+import { FileUp, Radar } from 'lucide-vue-next'
+import '../../../../static/app/dvbi.js'
+import { apiCall } from '@/api/client'
 import type { ColumnDef } from '@/types/column'
 import type { BaseRow } from '@/types/grid'
 import type { ActionDef } from '@/types/action'
 import { useEditorMode } from '@/composables/useEditorMode'
 import { useBulkAction } from '@/composables/useBulkAction'
+import { useConfirmDialog } from '@/composables/useConfirmDialog'
+import { useErrorDialog } from '@/composables/useErrorDialog'
 import { useI18n } from '@/composables/useI18n'
+import { useToastNotify } from '@/composables/useToastNotify'
+import { apiErrorMessage } from '@/utils/apiErrorMessage'
 import { buildAddEditDeleteActions } from '../dvr/dvrToolbarHelpers'
 
 const { t, tn } = useI18n()
+const confirmDialog = useConfirmDialog()
+const errorDialog = useErrorDialog()
+const toast = useToastNotify()
+const importFile = ref<HTMLInputElement | null>(null)
+const importInflight = ref(false)
+const pendingImport = ref<ReturnType<typeof tvhParseDvbi> | null>(null)
+const selectedStreams = ref<boolean[]>([])
+const streamSearch = ref('')
+const selectedCount = computed(() => selectedStreams.value.filter(Boolean).length)
+const visibleStreams = computed(() => {
+  const search = streamSearch.value.trim().toLowerCase()
+  return (pendingImport.value?.entries ?? [])
+    .map((entry, index) => ({ entry, index }))
+    .filter(({ entry }) => !search || [
+      entry.channel_number, entry.iptv_sname, entry.iptv_muxname, entry.iptv_url,
+    ].some((value) => value.toLowerCase().includes(search)))
+})
 
 /* Column display set — curated default-visible subset of
  * `mpegts_network_class`'s prop table. Server's PO_HIDDEN flags
@@ -165,6 +189,63 @@ function onClassPicked(classKey: string) {
   openCreate(classKey)
 }
 
+async function onImportFile(event: Event) {
+  const input = event.target
+  if (!(input instanceof HTMLInputElement)) return
+  const file = input.files?.[0]
+  input.value = ''
+  if (!file || importInflight.value || pendingImport.value) return
+  importInflight.value = true
+  try {
+    const data = tvhParseDvbi(await file.text(), t)
+    selectedStreams.value = data.entries.map((entry) => !!entry.enabled)
+    streamSearch.value = ''
+    pendingImport.value = data
+  } catch (err) {
+    errorDialog.show({ title: t('Import DVB-I'), message: apiErrorMessage(err) })
+  } finally {
+    importInflight.value = false
+  }
+}
+
+function cancelImport() {
+  if (importInflight.value) return
+  pendingImport.value = null
+  selectedStreams.value = []
+  streamSearch.value = ''
+}
+
+async function submitImport() {
+  const data = pendingImport.value
+  if (!data || !selectedCount.value || importInflight.value) return
+  const selection = selectedStreams.value.slice()
+  const entries = data.entries
+    .filter((_, index) => selection[index])
+    .map((entry) => ({ ...entry, enabled: 1 }))
+  importInflight.value = true
+  try {
+    if (data.remoteEntries.some((remote, index) => remote && selection[index]) &&
+      !await confirmDialog.ask(
+      t('Remote timeshift is not supported and will not be imported. Continue?'),
+      { header: t('Import DVB-I') },
+    )) return
+    await apiCall('mpegts/network/import_dvbi', {
+      name: data.name, entries, max_streams: data.maxStreams,
+      pnetworkname: data.providerNetworkName, nid: data.networkId,
+      epgauto_default: data.autoMapEpg, ignore_chnum: data.ignoreChannelNumbers,
+    })
+    pendingImport.value = null
+    selectedStreams.value = []
+    streamSearch.value = ''
+    toast.success(t('Network imported. Channels appear after successful scans.'))
+    await gridRef.value?.store?.fetch()
+  } catch (err) {
+    errorDialog.show({ title: t('Import DVB-I'), message: apiErrorMessage(err) })
+  } finally {
+    importInflight.value = false
+  }
+}
+
 function buildActions(selection: BaseRow[], clearSelection: () => void): ActionDef[] {
   return [
     ...buildAddEditDeleteActions({
@@ -185,11 +266,26 @@ function buildActions(selection: BaseRow[], clearSelection: () => void): ActionD
       disabled: selection.length === 0 || scan.inflight.value,
       onClick: () => scan.run(selection, clearSelection),
     },
+    {
+      id: 'import-dvbi',
+      label: t('Import DVB-I'),
+      tooltip: t('Import a DVB-I ServiceList into a new IPTV network'),
+      icon: FileUp,
+      disabled: importInflight.value || !!pendingImport.value,
+      onClick: () => importFile.value?.click(),
+    },
   ]
 }
 </script>
 
 <template>
+  <input
+    ref="importFile"
+    type="file"
+    accept=".xml,application/xml,text/xml"
+    hidden
+    @change="onImportFile"
+  >
   <IdnodeGrid
     ref="gridRef"
     endpoint="mpegts/network/grid"
@@ -222,6 +318,87 @@ function buildActions(selection: BaseRow[], clearSelection: () => void): ActionD
     @pick="onClassPicked"
     @close="pickerVisible = false"
   />
+  <Dialog
+    :visible="!!pendingImport"
+    :header="t('Import DVB-I')"
+    modal
+    :closable="!importInflight"
+    :close-on-escape="!importInflight"
+    :draggable="false"
+    :style="{ width: 'min(1100px, 95vw)' }"
+    @update:visible="(visible) => { if (!visible) cancelImport() }"
+  >
+    <div v-if="pendingImport" class="dvb-networks__import">
+      <p>{{ t('Select the streams to import into {0}.', pendingImport.name) }}</p>
+      <div class="dvb-networks__import-tools">
+        <input
+          v-model="streamSearch"
+          type="search"
+          :placeholder="t('Search streams')"
+          :aria-label="t('Search streams')"
+          :disabled="importInflight"
+        >
+        <button
+          type="button"
+          class="dvb-networks__import-select-all"
+          :disabled="importInflight"
+          @click="selectedStreams = selectedStreams.map(() => true)"
+        >{{ t('Select all streams') }}</button>
+        <button
+          type="button"
+          class="dvb-networks__import-clear"
+          :disabled="importInflight"
+          @click="selectedStreams = selectedStreams.map(() => false)"
+        >{{ t('Clear selection') }}</button>
+        <span aria-live="polite">
+          {{ t('{0} of {1} streams selected.', selectedCount, pendingImport.entries.length) }}
+        </span>
+      </div>
+      <div class="dvb-networks__import-table">
+        <table>
+          <thead>
+            <tr>
+              <th scope="col">{{ t('Import') }}</th>
+              <th scope="col">{{ t('Number') }}</th>
+              <th scope="col">{{ t('Channel') }}</th>
+              <th scope="col">{{ t('Mux / service') }}</th>
+              <th scope="col">{{ t('Stream URL') }}</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr v-for="{ entry, index } in visibleStreams" :key="index">
+              <td>
+                <input
+                  v-model="selectedStreams[index]"
+                  type="checkbox"
+                  :disabled="importInflight"
+                  :aria-label="t('Import {0}, {1}, {2}', entry.iptv_sname, entry.iptv_muxname, entry.iptv_url)"
+                >
+              </td>
+              <td>{{ entry.channel_number }}</td>
+              <td>{{ entry.iptv_sname }}</td>
+              <td>{{ entry.iptv_muxname }}</td>
+              <td>{{ entry.iptv_url }}</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    </div>
+    <template #footer>
+      <button
+        type="button"
+        class="dvb-networks__import-cancel"
+        :disabled="importInflight"
+        @click="cancelImport"
+      >{{ t('Cancel') }}</button>
+      <button
+        type="button"
+        class="dvb-networks__import-confirm"
+        :disabled="importInflight || !selectedCount"
+        @click="submitImport"
+      >{{ t('Import') }}</button>
+    </template>
+  </Dialog>
   <IdnodeEditor
     :uuid="editingUuid"
     :uuids="editingUuids"
@@ -245,5 +422,67 @@ function buildActions(selection: BaseRow[], clearSelection: () => void): ActionD
   color: var(--tvh-text-muted);
   text-align: center;
   padding: var(--tvh-space-6);
+}
+
+.dvb-networks__import p {
+  margin: 0 0 var(--tvh-space-3);
+}
+
+.dvb-networks__import-tools {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--tvh-space-2);
+  margin-bottom: var(--tvh-space-3);
+}
+
+.dvb-networks__import-tools input,
+.dvb-networks__import-tools button,
+.dvb-networks__import-cancel,
+.dvb-networks__import-confirm {
+  background: var(--tvh-bg-surface);
+  color: var(--tvh-text);
+  border: 1px solid var(--tvh-border);
+  border-radius: var(--tvh-radius-sm);
+  padding: 6px var(--tvh-space-3);
+  font: inherit;
+}
+
+.dvb-networks__import-confirm {
+  background: var(--tvh-primary);
+  border-color: var(--tvh-primary);
+  color: var(--tvh-on-primary, #fff);
+}
+
+.dvb-networks__import button:disabled,
+.dvb-networks__import-cancel:disabled,
+.dvb-networks__import-confirm:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.dvb-networks__import-table {
+  max-height: 55vh;
+  overflow: auto;
+  border: 1px solid var(--tvh-border);
+}
+
+.dvb-networks__import-table table {
+  width: 100%;
+  border-collapse: collapse;
+  text-align: left;
+}
+
+.dvb-networks__import-table th,
+.dvb-networks__import-table td {
+  padding: var(--tvh-space-2);
+  border-bottom: 1px solid var(--tvh-border);
+  overflow-wrap: anywhere;
+}
+
+.dvb-networks__import-table th {
+  position: sticky;
+  top: 0;
+  background: var(--tvh-bg-surface);
 }
 </style>

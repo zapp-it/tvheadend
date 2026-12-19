@@ -137,6 +137,37 @@ api_mpegts_network_create
 
 #if ENABLE_IPTV
 static int
+api_mpegts_import_integer
+  ( htsmsg_t *args, const char *name, int32_t fallback, int32_t max, int32_t *value )
+{
+  htsmsg_field_t *field = htsmsg_field_find(args, name);
+  int64_t parsed;
+  char *end;
+
+  if (!field) {
+    *value = fallback;
+    return 0;
+  }
+  if (field->hmf_type == HMF_STR) {
+    const char *text = field->hmf_str;
+    if (!*text || strspn(text, "0123456789") != strlen(text))
+      return EINVAL;
+    errno = 0;
+    parsed = strtoll(text, &end, 10);
+    if (errno || *end)
+      return EINVAL;
+  } else if (field->hmf_type == HMF_S64) {
+    parsed = field->hmf_s64;
+  } else {
+    return EINVAL;
+  }
+  if (parsed < 0 || parsed > max)
+    return EINVAL;
+  *value = parsed;
+  return 0;
+}
+
+static int
 api_mpegts_network_import_dvbi
   ( access_t *perm, void *opaque, const char *op, htsmsg_t *args, htsmsg_t **resp )
 {
@@ -148,7 +179,7 @@ api_mpegts_network_import_dvbi
   static const char *integer_fields[] = {
     "spriority", "iptv_send_reports", "enabled", "dvbi_service_type", NULL
   };
-  const char *name = htsmsg_get_str(args, "name"), *s;
+  const char *name = htsmsg_get_str(args, "name"), *s, *provider_name = "";
   char *end;
   htsmsg_t *entries = htsmsg_get_list(args, "entries"), *entry, *conf;
   htsmsg_field_t *f;
@@ -158,9 +189,19 @@ api_mpegts_network_import_dvbi
   url_t url;
   int i, count = 0, value, err = EINVAL;
   long channel_number;
+  int32_t max_streams, network_id, auto_map_epg, ignore_chnum;
   char source[128];
 
   if (!name || !*name || !entries)
+    return EINVAL;
+
+  f = htsmsg_field_find(args, "pnetworkname");
+  if (f && !(provider_name = htsmsg_field_get_str(f)))
+    return EINVAL;
+  if (api_mpegts_import_integer(args, "max_streams", 0, 2147483647, &max_streams) ||
+      api_mpegts_import_integer(args, "nid", 0, 65535, &network_id) ||
+      api_mpegts_import_integer(args, "epgauto_default", 1, 1, &auto_map_epg) ||
+      api_mpegts_import_integer(args, "ignore_chnum", 0, 1, &ignore_chnum))
     return EINVAL;
 
   HTSMSG_FOREACH(f, entries) {
@@ -220,6 +261,11 @@ api_mpegts_network_import_dvbi
   tvh_mutex_lock(&global_lock);
   conf = htsmsg_create_map();
   htsmsg_add_str(conf, "networkname", name);
+  htsmsg_add_str(conf, "pnetworkname", provider_name);
+  htsmsg_add_s32(conf, "nid", network_id);
+  htsmsg_add_bool(conf, "epgauto_default", auto_map_epg);
+  htsmsg_add_bool(conf, "ignore_chnum", ignore_chnum);
+  htsmsg_add_s32(conf, "max_streams", max_streams);
   htsmsg_add_bool(conf, "enabled", 0);
   htsmsg_add_bool(conf, "bouquet", 1);
   htsmsg_add_bool(conf, "dvbi_map_after_scan", 1);
@@ -237,6 +283,7 @@ api_mpegts_network_import_dvbi
     for (i = 0; integer_fields[i]; i++)
       htsmsg_add_s32(conf, integer_fields[i],
                      htsmsg_get_s32_or_default(entry, integer_fields[i], 0));
+    htsmsg_add_s32(conf, "priority", htsmsg_get_s32_or_default(entry, "spriority", 0));
     mm = mn->mn_mux_create2(mn, conf);
     htsmsg_destroy(conf);
     if (!mm)
