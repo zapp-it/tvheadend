@@ -1,145 +1,6 @@
 tvheadend.parseDvbi = function(text)
 {
-    var dvb = 'urn:dvb:metadata:servicediscovery:2024';
-    var tvh = 'urn:wba:tvheadend:2026';
-    var doc = new DOMParser().parseFromString(text, 'application/xml');
-    var root = doc.documentElement;
-    var services, extensions, lcns, extensionMap = Object.create(null);
-    var lcnMap = Object.create(null), entries = [], remote = false;
-    var network = '', i, j;
-
-    function children(parent, ns, name) {
-        var result = [], node;
-        for (node = parent.firstElementChild; node; node = node.nextElementSibling)
-            if (node.namespaceURI === ns && node.localName === name)
-                result.push(node);
-        return result;
-    }
-
-    function value(parent, ns, name) {
-        var nodes = children(parent, ns, name);
-        if (nodes.length > 1)
-            throw new Error(_('Duplicate DVB-I field.'));
-        return nodes.length ? nodes[0].textContent.trim() : '';
-    }
-
-    function number(text, fallback, min, max) {
-        var n;
-        if (text === '')
-            return fallback;
-        if (!/^-?\d+$/.test(text))
-            throw new Error(_('Invalid DVB-I integer.'));
-        n = Number(text);
-        if (!Number.isSafeInteger(n) || n < min || n > max)
-            throw new Error(_('Invalid DVB-I integer.'));
-        return n;
-    }
-
-    function boolean(text, fallback) {
-        if (text === '')
-            return fallback;
-        if (text === 'true' || text === '1')
-            return 1;
-        if (text === 'false' || text === '0')
-            return 0;
-        throw new Error(_('Invalid DVB-I boolean.'));
-    }
-
-    if (!root || root.localName !== 'ServiceList' || root.namespaceURI !== dvb ||
-        doc.getElementsByTagName('parsererror').length)
-        throw new Error(_('Invalid DVB-I ServiceList XML.'));
-
-    extensions = root.getElementsByTagNameNS(tvh, 'Channel');
-    for (i = 0; i < extensions.length; i++) {
-        var ref = extensions[i].getAttribute('serviceRef');
-        var instanceId = extensions[i].getAttribute('instanceId');
-        var key = ref + '\n' + instanceId;
-        if (!ref || !instanceId || extensionMap[key])
-            throw new Error(_('Invalid or duplicate DVB-I channel reference.'));
-        extensionMap[key] = extensions[i];
-    }
-    lcns = root.getElementsByTagNameNS(dvb, 'LCN');
-    for (i = 0; i < lcns.length; i++) {
-        var lcnRef = lcns[i].getAttribute('serviceRef');
-        var lcn = number(lcns[i].getAttribute('channelNumber') || '', 0, 1, 999999);
-        if (lcnRef && lcn && !lcnMap[lcnRef])
-            lcnMap[lcnRef] = lcn;
-    }
-    services = children(root, dvb, 'Service');
-    for (i = 0; i < services.length; i++) {
-        var service = services[i];
-        var id = value(service, dvb, 'UniqueIdentifier');
-        var name = value(service, dvb, 'ServiceName');
-        var instances = children(service, dvb, 'ServiceInstance');
-        if (!id || !name || !instances.length)
-            throw new Error(_('DVB-I service is missing a name, identifier or stream.'));
-        for (j = 0; j < instances.length; j++) {
-            var instance = instances[j];
-            var iid = instance.getAttribute('id') || '';
-            var extKey = id + '\n' + iid;
-            var ext = extensionMap[extKey];
-            var rtsp = children(instance, dvb, 'RTSPDeliveryParameters');
-            var multicast = children(instance, dvb, 'MulticastTSDeliveryParameters');
-            var url = '', address, tags = [], tagNodes, tagContainer, n, channelNetwork;
-            if (rtsp.length === 1 && !multicast.length) {
-                url = value(rtsp[0], dvb, 'RTSPURL');
-                if (!/^rtsps?:\/\//i.test(url))
-                    throw new Error(_('Invalid DVB-I RTSP URL.'));
-            } else if (multicast.length === 1 && !rtsp.length) {
-                address = children(multicast[0], dvb, 'IPMulticastAddress');
-                if (address.length !== 1)
-                    throw new Error(_('Invalid DVB-I multicast address.'));
-                var host = address[0].getAttribute('Address');
-                var port = number(address[0].getAttribute('Port') || '', 0, 1, 65535);
-                if (!host || !port || !/^[0-9a-fA-F:.]+$/.test(host))
-                    throw new Error(_('Invalid DVB-I multicast address.'));
-                url = 'rtp://@' + (host.indexOf(':') >= 0 ? '[' + host + ']' : host) + ':' + port;
-            } else {
-                throw new Error(_('Unsupported DVB-I delivery parameters.'));
-            }
-            if (extensions.length && !ext)
-                throw new Error(_('DVB-I stream is missing its Tvheadend metadata.'));
-            if (ext) {
-                delete extensionMap[extKey];
-                tagContainer = children(ext, tvh, 'tags');
-                if (tagContainer.length > 1)
-                    throw new Error(_('Duplicate DVB-I tags.'));
-                tagNodes = tagContainer.length ? children(tagContainer[0], tvh, 'tag') : [];
-                for (n = 0; n < tagNodes.length; n++) {
-                    var tag = tagNodes[n].textContent.trim();
-                    if (tag.indexOf('\n') >= 0 || tag.indexOf('\r') >= 0)
-                        throw new Error(_('Invalid DVB-I tag.'));
-                    if (tag) tags.push(tag);
-                }
-                channelNetwork = value(ext, tvh, 'network');
-                if (network && channelNetwork && network !== channelNetwork)
-                    throw new Error(_('DVB-I channels specify different networks.'));
-                if (channelNetwork) network = channelNetwork;
-                var channelRemote = boolean(value(ext, tvh, 'channelremotetimeshift'), 0);
-                remote = remote || !!channelRemote;
-            }
-            var get = function(field) { return ext ? value(ext, tvh, field) : ''; };
-            entries.push({
-                iptv_url: url,
-                iptv_muxname: get('muxandservicename') || name,
-                iptv_sname: name,
-                channel_number: String(number(get('number'), lcnMap[id] || 0, 1, 999999)),
-                iptv_icon: get('logo'),
-                iptv_epgid: get('epgid'),
-                iptv_interface: get('interface'),
-                iptv_ret_url: get('muxretransmissionurl'),
-                iptv_tags: tags.join('\n'),
-                spriority: number(get('muxstreamingpriority'), 0, -2147483648, 2147483647),
-                iptv_send_reports: boolean(get('muxrtcp'), 0),
-                enabled: boolean(get('enabled'), 1),
-                dvbi_service_type: number(get('servicetypeoverride'), -1, -1, 6) + 1
-            });
-        }
-    }
-    if (!entries.length || Object.keys(extensionMap).length)
-        throw new Error(_('DVB-I channel references do not match its services.'));
-    return { name: network || value(root, dvb, 'Name') || 'DVB-I', entries: entries,
-             remote: remote };
+    return globalThis.tvhParseDvbi(text, _);
 };
 
 /*
@@ -229,7 +90,11 @@ tvheadend.networks = function(panel, index)
                     var submit = function() {
                         tvheadend.Ajax({
                             url: 'api/mpegts/network/import_dvbi',
-                            params: { name: data.name, entries: Ext.encode(data.entries) },
+                            params: { name: data.name, entries: Ext.encode(data.entries),
+                                      max_streams: data.maxStreams,
+                                      pnetworkname: data.providerNetworkName,
+                                      nid: data.networkId, epgauto_default: data.autoMapEpg,
+                                      ignore_chnum: data.ignoreChannelNumbers },
                             success: function() {
                                 store.reload();
                                 Ext.Msg.alert(_('Import DVB-I'),

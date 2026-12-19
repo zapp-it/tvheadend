@@ -19,11 +19,24 @@ supports several different types of network.
 
 ## Import DVB-I
 
-In the classic web interface, **Import DVB-I** uploads a DVB-I 2024
+In the classic and Vue web interfaces, **Import DVB-I** uploads a DVB-I 2024
 ServiceList and creates a separate IPTV network. RTSP and multicast
 transport streams are supported. The importer also reads WBA Tvheadend
 metadata for channel numbers, tags, EPG IDs, icons, interfaces, streaming
 priority, RTCP, retransmission URLs and service type overrides.
+Each mux's **Priority** is set to the same value as its imported
+**Streaming priority**.
+The WBA `maxStreams` attribute sets **Maximum # input streams** before
+scanning starts. If it is absent or zero, the network has no stream limit.
+The WBA network settings also configure the provider network name, network ID,
+EPG auto-mapping for new channels and whether provider channel numbers are ignored.
+
+In the Vue interface, review and select individual stream variants before
+importing. Enabled streams are selected initially; selecting a disabled stream
+imports it as enabled. Search filters the preview without changing the selection,
+and **Select all streams** and **Clear selection** apply to the entire list.
+Cancel closes the preview without creating a network. The classic interface
+imports the full list without this selection step.
 
 The network's bouquet maps services to channels after the mux scan
 succeeds, including Tvheadend's partial-success result. EPG IDs are
