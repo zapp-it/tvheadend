@@ -8,6 +8,7 @@ Run from the source tree after building: python3 support/dvbi_import_test.py.
 """
 
 import json
+import os
 import socket
 import subprocess
 import tempfile
@@ -31,7 +32,10 @@ class DvbiImportTest(unittest.TestCase):
 
     def test_mux_priorities_follow_streaming_priorities(self):
         """Set both mux priorities from each imported streaming priority."""
-        binary = Path(__file__).resolve().parents[1] / "build.linux" / "tvheadend"
+        binary = Path(os.environ.get(
+            "TVH_DVBI_TEST_BINARY",
+            str(Path(__file__).resolve().parents[1] / "build.linux" / "tvheadend"),
+        ))
         with tempfile.TemporaryDirectory(prefix="tvh-dvbi-test-") as config, \
                 tempfile.TemporaryFile(mode="w+") as log:
             port = free_port()
@@ -75,25 +79,36 @@ class DvbiImportTest(unittest.TestCase):
                         "iptv_epgid": "",
                         "iptv_interface": "",
                         "iptv_ret_url": "",
-                        "iptv_tags": "",
+                        "iptv_tags": "News\nSport\nUnchanged",
                         "spriority": priority,
                         "iptv_send_reports": 0,
                         "enabled": 0,
                         "dvbi_service_type": 0,
                     })
+                for name, index in (("News", 3), ("Unchanged", 9)):
+                    request("channeltag/create", {
+                        "conf": json.dumps({"name": name, "index": index, "enabled": True}),
+                    })
                 result = request("mpegts/network/import_dvbi", {
                     "name": "Test Network", "entries": json.dumps(entries),
                     "pnetworkname": "Provider", "nid": 65535,
-                    "epgauto_default": 0, "ignore_chnum": 1,
+                    "epgauto_default": 0, "epg_scan": 0, "ignore_chnum": 1, "max_timeout": 15,
+                    "tag_indexes": json.dumps([{"name": "News", "index": 10},
+                                               {"name": "Sport", "index": 2}]),
                 })
                 self.assertEqual(result["imported"], 3)
                 networks = request("mpegts/network/grid", {"start": 0, "limit": 10})
                 network = networks["entries"][0]
                 self.assertEqual(network["pnetworkname"], "Provider")
                 self.assertEqual(network["nid"], 65535)
+                self.assertEqual(network["max_timeout"], 15)
                 self.assertFalse(network["epgauto_default"])
                 self.assertTrue(network["ignore_chnum"])
+                tags = request("channeltag/grid", {"start": 0, "limit": 10})
+                indexes = {tag["name"]: tag["index"] for tag in tags["entries"]}
+                self.assertEqual(indexes, {"News": 10, "Sport": 2, "Unchanged": 9})
                 grid = request("mpegts/mux/grid", {"start": 0, "limit": 10})
+                self.assertTrue(all(row["epg"] == 0 for row in grid["entries"]))
                 actual = {row["name"]: (row["priority"], row["spriority"])
                           for row in grid["entries"]}
                 self.assertEqual(actual, {
@@ -101,12 +116,29 @@ class DvbiImportTest(unittest.TestCase):
                 })
                 for field, value in (("nid", "-1"), ("nid", "65536"),
                                      ("nid", "garbage"), ("epgauto_default", "2"),
-                                     ("ignore_chnum", "invalid")):
+                                     ("ignore_chnum", "invalid"), ("max_timeout", ""),
+                                     ("epg_scan", ""), ("epg_scan", "2"),
+                                     ("max_timeout", "-1"), ("max_timeout", "invalid"),
+                                     ("max_timeout", "2147483648")):
                     with self.subTest(field=field, value=value):
                         with self.assertRaises(urllib.error.HTTPError) as error:
                             request("mpegts/network/import_dvbi", {
                                 "name": "Invalid", "entries": json.dumps(entries),
                                 field: value,
+                            })
+                        self.assertEqual(error.exception.code, 400)
+                networks = request("mpegts/network/grid", {"start": 0, "limit": 10})
+                self.assertEqual(networks["total"], 1)
+                for indexes in ([{"name": "News", "index": -1}],
+                                [{"name": "News", "index": 4294967296}],
+                                [{"name": "News", "index": "invalid"}],
+                                [{"name": "Unrelated", "index": 1}],
+                                [{"name": "News", "index": 1}, {"name": "news", "index": 2}]):
+                    with self.subTest(indexes=indexes):
+                        with self.assertRaises(urllib.error.HTTPError) as error:
+                            request("mpegts/network/import_dvbi", {
+                                "name": "Invalid", "entries": json.dumps(entries),
+                                "tag_indexes": json.dumps(indexes),
                             })
                         self.assertEqual(error.exception.code, 400)
                 networks = request("mpegts/network/grid", {"start": 0, "limit": 10})
@@ -118,8 +150,14 @@ class DvbiImportTest(unittest.TestCase):
                 legacy = next(row for row in networks["entries"]
                               if row["networkname"] == "Legacy")
                 self.assertEqual(legacy["nid"], 0)
+                self.assertEqual(legacy["max_timeout"], 0)
                 self.assertTrue(legacy["epgauto_default"])
                 self.assertFalse(legacy["ignore_chnum"])
+                muxes = request("mpegts/mux/grid", {"start": 0, "limit": 10})
+                legacy_muxes = [row for row in muxes["entries"]
+                                if row["network_uuid"] == legacy["uuid"]]
+                self.assertEqual(len(legacy_muxes), 3)
+                self.assertTrue(all(row["epg"] == 1 for row in legacy_muxes))
                 request("mpegts/network/import_dvbi", {
                     "name": "WBA Defaults", "entries": json.dumps(entries),
                     "pnetworkname": "", "nid": 0, "epgauto_default": 1,
@@ -131,6 +169,16 @@ class DvbiImportTest(unittest.TestCase):
                 self.assertEqual(defaults["nid"], 0)
                 self.assertTrue(defaults["epgauto_default"])
                 self.assertTrue(defaults["ignore_chnum"])
+                for timeout in (0, 2147483647):
+                    with self.subTest(timeout=timeout):
+                        request("mpegts/network/import_dvbi", {
+                            "name": f"Timeout {timeout}", "entries": json.dumps(entries),
+                            "max_timeout": timeout,
+                        })
+                        networks = request("mpegts/network/grid", {"start": 0, "limit": 10})
+                        network = next(row for row in networks["entries"]
+                                       if row["networkname"] == f"Timeout {timeout}")
+                        self.assertEqual(network["max_timeout"], timeout)
             finally:
                 if process.poll() is None:
                     process.terminate()

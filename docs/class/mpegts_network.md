@@ -24,17 +24,27 @@ ServiceList and creates a separate IPTV network. RTSP and multicast
 transport streams are supported. The importer also reads WBA Tvheadend
 metadata for channel numbers, tags, EPG IDs, icons, interfaces, streaming
 priority, RTCP, retransmission URLs and service type overrides.
+Imported tags with a WBA `sortIndex` update the corresponding channel tag's
+sort index. Tags without an index retain their existing value.
 Each mux's **Priority** is set to the same value as its imported
 **Streaming priority**.
 The WBA `maxStreams` attribute sets **Maximum # input streams** before
 scanning starts. If it is absent or zero, the network has no stream limit.
+The optional `maxTimeout` attribute sets the maximum IPTV scan timeout in
+seconds before scanning starts. If absent, it defaults to zero; Tvheadend uses
+at least five seconds. It does not change an existing network.
 The WBA network settings also configure the provider network name, network ID,
 EPG auto-mapping for new channels and whether provider channel numbers are ignored.
+The optional `epgScan` attribute controls over-the-air EPG scanning on imported
+muxes. If absent, EPG scanning remains enabled. This setting is independent of
+EPG source mapping and does not change existing muxes.
 
 In the Vue interface, review and select individual stream variants before
 importing. Enabled streams are selected initially; selecting a disabled stream
 imports it as enabled. Search filters the preview without changing the selection,
 and **Select all streams** and **Clear selection** apply to the entire list.
+The preview displays imported stream details in table columns; scroll
+horizontally to see all fields. Network settings are expandable above the table.
 Cancel closes the preview without creating a network. The classic interface
 imports the full list without this selection step.
 

@@ -91,9 +91,11 @@ tvheadend.networks = function(panel, index)
                         tvheadend.Ajax({
                             url: 'api/mpegts/network/import_dvbi',
                             params: { name: data.name, entries: Ext.encode(data.entries),
-                                      max_streams: data.maxStreams,
+                                      max_streams: data.maxStreams, max_timeout: data.maxTimeout,
                                       pnetworkname: data.providerNetworkName,
                                       nid: data.networkId, epgauto_default: data.autoMapEpg,
+                                      epg_scan: data.epgScan,
+                                      tag_indexes: Ext.encode(data.tagIndexes),
                                       ignore_chnum: data.ignoreChannelNumbers },
                             success: function() {
                                 store.reload();

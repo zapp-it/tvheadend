@@ -72,6 +72,14 @@ const visibleStreams = computed(() => {
     ].some((value) => value.toLowerCase().includes(search)))
 })
 
+function serviceTypeOverride(value: number) {
+  const labels = [
+    t('Override disabled'), t('None'), t('Other'), t('SD TV'),
+    t('HD TV'), t('FHD TV'), t('UHD TV'), t('Radio'),
+  ]
+  return labels[value]
+}
+
 /* Column display set — curated default-visible subset of
  * `mpegts_network_class`'s prop table. Server's PO_HIDDEN flags
  * keep the rest off by default; they remain toggleable via the
@@ -222,6 +230,8 @@ async function submitImport() {
   const entries = data.entries
     .filter((_, index) => selection[index])
     .map((entry) => ({ ...entry, enabled: 1 }))
+  const selectedTags = new Set(entries.flatMap((entry) =>
+    entry.iptv_tags.split('\n').map((tag) => tag.toLowerCase())))
   importInflight.value = true
   try {
     if (data.remoteEntries.some((remote, index) => remote && selection[index]) &&
@@ -230,9 +240,11 @@ async function submitImport() {
       { header: t('Import DVB-I') },
     )) return
     await apiCall('mpegts/network/import_dvbi', {
-      name: data.name, entries, max_streams: data.maxStreams,
+      name: data.name, entries, max_streams: data.maxStreams, max_timeout: data.maxTimeout,
       pnetworkname: data.providerNetworkName, nid: data.networkId,
-      epgauto_default: data.autoMapEpg, ignore_chnum: data.ignoreChannelNumbers,
+      epgauto_default: data.autoMapEpg, epg_scan: data.epgScan,
+      ignore_chnum: data.ignoreChannelNumbers,
+      tag_indexes: data.tagIndexes.filter((tag) => selectedTags.has(tag.name.toLowerCase())),
     })
     pendingImport.value = null
     selectedStreams.value = []
@@ -330,6 +342,29 @@ function buildActions(selection: BaseRow[], clearSelection: () => void): ActionD
   >
     <div v-if="pendingImport" class="dvb-networks__import">
       <p>{{ t('Select the streams to import into {0}.', pendingImport.name) }}</p>
+      <details class="dvb-networks__import-network">
+        <summary>{{ t('Network settings') }}</summary>
+        <dl class="dvb-networks__import-details">
+          <dt>{{ t('Provider network name') }}</dt>
+          <dd>{{ pendingImport.providerNetworkName || '-' }}</dd>
+          <dt>{{ t('Network ID') }}</dt>
+          <dd>{{ pendingImport.networkId }}</dd>
+          <dt>{{ t('Maximum # input streams') }}</dt>
+          <dd>{{ pendingImport.maxStreams || t('Unlimited') }}</dd>
+          <dt>{{ t('Maximum timeout (seconds)') }}</dt>
+          <dd>{{ pendingImport.maxTimeout }}</dd>
+          <dt>{{ t('Map EPG source') }}</dt>
+          <dd>{{ pendingImport.autoMapEpg ? t('Yes') : t('No') }}</dd>
+          <dt>{{ t('EPG scan') }}</dt>
+          <dd>{{ pendingImport.epgScan ? t('Yes') : t('No') }}</dd>
+          <dt>{{ t('Ignore provider channel numbers') }}</dt>
+          <dd>{{ pendingImport.ignoreChannelNumbers ? t('Yes') : t('No') }}</dd>
+          <dt>{{ t('Tag sort indexes') }}</dt>
+          <dd>
+            {{ pendingImport.tagIndexes.map((tag) => `${tag.name}: ${tag.index}`).join(', ') || '-' }}
+          </dd>
+        </dl>
+      </details>
       <div class="dvb-networks__import-tools">
         <input
           v-model="streamSearch"
@@ -361,8 +396,19 @@ function buildActions(selection: BaseRow[], clearSelection: () => void): ActionD
               <th scope="col">{{ t('Import') }}</th>
               <th scope="col">{{ t('Number') }}</th>
               <th scope="col">{{ t('Channel') }}</th>
+              <th scope="col">{{ t('Tags') }}</th>
               <th scope="col">{{ t('Mux / service') }}</th>
+              <th scope="col">{{ t('Type override') }}</th>
+              <th scope="col">{{ t('Icon URL') }}</th>
+              <th scope="col">{{ t('Network') }}</th>
               <th scope="col">{{ t('Stream URL') }}</th>
+              <th scope="col">{{ t('EPG ID') }}</th>
+              <th scope="col">{{ t('Interface') }}</th>
+              <th scope="col">{{ t('Retransmission URL') }}</th>
+              <th scope="col">{{ t('Streaming priority') }}</th>
+              <th scope="col">{{ t('Send RTCP status reports') }}</th>
+              <th scope="col">{{ t('Initially enabled') }}</th>
+              <th scope="col">{{ t('Remote timeshift') }}</th>
             </tr>
           </thead>
           <tbody>
@@ -377,8 +423,19 @@ function buildActions(selection: BaseRow[], clearSelection: () => void): ActionD
               </td>
               <td>{{ entry.channel_number }}</td>
               <td>{{ entry.iptv_sname }}</td>
+              <td>{{ entry.iptv_tags.split('\n').filter(Boolean).join(', ') || '-' }}</td>
               <td>{{ entry.iptv_muxname }}</td>
+              <td>{{ serviceTypeOverride(entry.dvbi_service_type) }}</td>
+              <td>{{ entry.iptv_icon || '-' }}</td>
+              <td>{{ pendingImport.name }}</td>
               <td>{{ entry.iptv_url }}</td>
+              <td>{{ entry.iptv_epgid || '-' }}</td>
+              <td>{{ entry.iptv_interface || '-' }}</td>
+              <td>{{ entry.iptv_ret_url || '-' }}</td>
+              <td>{{ entry.spriority }}</td>
+              <td>{{ entry.iptv_send_reports ? t('Yes') : t('No') }}</td>
+              <td>{{ entry.enabled ? t('Yes') : t('No') }}</td>
+              <td>{{ pendingImport.remoteEntries[index] ? t('Not imported') : t('No') }}</td>
             </tr>
           </tbody>
         </table>
@@ -426,6 +483,21 @@ function buildActions(selection: BaseRow[], clearSelection: () => void): ActionD
 
 .dvb-networks__import p {
   margin: 0 0 var(--tvh-space-3);
+}
+
+.dvb-networks__import-network {
+  margin-bottom: var(--tvh-space-3);
+}
+
+.dvb-networks__import-details {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  gap: var(--tvh-space-2);
+}
+
+.dvb-networks__import-details dd {
+  margin: 0;
+  overflow-wrap: anywhere;
 }
 
 .dvb-networks__import-tools {
@@ -477,7 +549,7 @@ function buildActions(selection: BaseRow[], clearSelection: () => void): ActionD
 .dvb-networks__import-table td {
   padding: var(--tvh-space-2);
   border-bottom: 1px solid var(--tvh-border);
-  overflow-wrap: anywhere;
+  white-space: nowrap;
 }
 
 .dvb-networks__import-table th {

@@ -24,6 +24,7 @@
 #include "input.h"
 #if ENABLE_IPTV
 #include "bouquet.h"
+#include "channels.h"
 #include "url.h"
 #endif
 #if ENABLE_MPEGTS_DVB
@@ -137,6 +138,31 @@ api_mpegts_network_create
 
 #if ENABLE_IPTV
 static int
+api_mpegts_import_has_tag
+  ( htsmsg_t *entries, const char *name )
+{
+  htsmsg_field_t *f;
+  htsmsg_t *entry;
+  const char *p, *start;
+  size_t len = strlen(name);
+
+  HTSMSG_FOREACH(f, entries) {
+    entry = htsmsg_field_get_map(f);
+    p = entry ? htsmsg_get_str(entry, "iptv_tags") : NULL;
+    if (!p)
+      continue;
+    while (*p) {
+      while (*p && *p <= ' ') p++;
+      start = p;
+      while (*p && *p >= ' ') p++;
+      if ((size_t)(p - start) == len && !strncasecmp(start, name, len))
+        return 1;
+    }
+  }
+  return 0;
+}
+
+static int
 api_mpegts_import_integer
   ( htsmsg_t *args, const char *name, int32_t fallback, int32_t max, int32_t *value )
 {
@@ -181,26 +207,57 @@ api_mpegts_network_import_dvbi
   };
   const char *name = htsmsg_get_str(args, "name"), *s, *provider_name = "";
   char *end;
-  htsmsg_t *entries = htsmsg_get_list(args, "entries"), *entry, *conf;
-  htsmsg_field_t *f;
+  htsmsg_t *entries = htsmsg_get_list(args, "entries"), *entry, *conf, *tag_indexes;
+  htsmsg_field_t *f, *tag_field, *other;
+  channel_tag_t *tag;
   mpegts_network_t *mn;
   mpegts_mux_t *mm;
   bouquet_t *bq;
   url_t url;
-  int i, count = 0, value, err = EINVAL;
+  int i, count = 0, index_count = 0, value, err = EINVAL;
   long channel_number;
-  int32_t max_streams, network_id, auto_map_epg, ignore_chnum;
+  int32_t max_streams, max_timeout, network_id, auto_map_epg, epg_scan, ignore_chnum;
+  int64_t tag_index;
   char source[128];
 
   if (!name || !*name || !entries)
     return EINVAL;
 
+  tag_field = htsmsg_field_find(args, "tag_indexes");
+  tag_indexes = tag_field ? htsmsg_field_get_list(tag_field) : NULL;
+  if (tag_field && !tag_indexes)
+    return EINVAL;
+  if (tag_indexes) {
+    HTSMSG_FOREACH(f, tag_indexes) {
+      entry = htsmsg_field_get_map(f);
+      if (!entry || !(s = htsmsg_get_str(entry, "name")) || !*s ||
+          strchr(s, '\n') || strchr(s, '\r') ||
+          !api_mpegts_import_has_tag(entries, s) || ++index_count > 10000 ||
+          !(tag_field = htsmsg_field_find(entry, "index")) ||
+          tag_field->hmf_type != HMF_S64 ||
+          (tag_index = tag_field->hmf_s64) < 0 || tag_index > UINT32_MAX)
+        return EINVAL;
+      HTSMSG_FOREACH(other, tag_indexes) {
+        htsmsg_t *previous;
+        const char *previous_name;
+        if (other == f)
+          break;
+        previous = htsmsg_field_get_map(other);
+        previous_name = previous ? htsmsg_get_str(previous, "name") : NULL;
+        if (previous_name && !strcasecmp(previous_name, s))
+          return EINVAL;
+      }
+    }
+  }
+
   f = htsmsg_field_find(args, "pnetworkname");
   if (f && !(provider_name = htsmsg_field_get_str(f)))
     return EINVAL;
   if (api_mpegts_import_integer(args, "max_streams", 0, 2147483647, &max_streams) ||
+      api_mpegts_import_integer(args, "max_timeout", 0, 2147483647, &max_timeout) ||
       api_mpegts_import_integer(args, "nid", 0, 65535, &network_id) ||
       api_mpegts_import_integer(args, "epgauto_default", 1, 1, &auto_map_epg) ||
+      api_mpegts_import_integer(args, "epg_scan", 1, 1, &epg_scan) ||
       api_mpegts_import_integer(args, "ignore_chnum", 0, 1, &ignore_chnum))
     return EINVAL;
 
@@ -266,6 +323,7 @@ api_mpegts_network_import_dvbi
   htsmsg_add_bool(conf, "epgauto_default", auto_map_epg);
   htsmsg_add_bool(conf, "ignore_chnum", ignore_chnum);
   htsmsg_add_s32(conf, "max_streams", max_streams);
+  htsmsg_add_s32(conf, "max_timeout", max_timeout);
   htsmsg_add_bool(conf, "enabled", 0);
   htsmsg_add_bool(conf, "bouquet", 1);
   htsmsg_add_bool(conf, "dvbi_map_after_scan", 1);
@@ -284,6 +342,7 @@ api_mpegts_network_import_dvbi
       htsmsg_add_s32(conf, integer_fields[i],
                      htsmsg_get_s32_or_default(entry, integer_fields[i], 0));
     htsmsg_add_s32(conf, "priority", htsmsg_get_s32_or_default(entry, "spriority", 0));
+    htsmsg_add_s32(conf, "epg", epg_scan ? MM_EPG_ENABLE : MM_EPG_DISABLE);
     mm = mn->mn_mux_create2(mn, conf);
     htsmsg_destroy(conf);
     if (!mm)
@@ -300,6 +359,20 @@ api_mpegts_network_import_dvbi
   bq->bq_mapnolcn = 1;
   bq->bq_chtag = 0;
   idnode_changed(&bq->bq_id);
+  if (tag_indexes) {
+    HTSMSG_FOREACH(f, tag_indexes) {
+      entry = htsmsg_field_get_map(f);
+      s = htsmsg_get_str(entry, "name");
+      tag_field = htsmsg_field_find(entry, "index");
+      tag = channel_tag_find_by_name(s, 1);
+      if (!tag)
+        goto rollback;
+      if (tag->ct_index != (uint32_t)tag_field->hmf_s64) {
+        tag->ct_index = (uint32_t)tag_field->hmf_s64;
+        idnode_changed(&tag->ct_id);
+      }
+    }
+  }
   mn->mn_enabled = 1;
   idnode_changed(&mn->mn_id);
   mpegts_network_bouquet_trigger(mn, 0);

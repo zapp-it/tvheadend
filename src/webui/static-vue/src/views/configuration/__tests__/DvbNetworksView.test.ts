@@ -80,19 +80,20 @@ describe('DvbNetworksView Force Scan', () => {
             <RTSPDeliveryParameters><RTSPURL>rtsp://example.test/hd</RTSPURL></RTSPDeliveryParameters>
           </ServiceInstance>` : ''}
         </Service>
-        <tvh:Channels maxStreams="2" providerNetworkName="Provider" networkId="42"
-          autoMapEpg="false" ignoreChannelNumbers="true">
+        <tvh:Channels maxStreams="2" maxTimeout="15" providerNetworkName="Provider" networkId="42"
+          autoMapEpg="false" epgScan="false" ignoreChannelNumbers="true">
           <tvh:Channel serviceRef="service1" instanceId="stream1">
             <tvh:network>Test Network</tvh:network><tvh:number>12</tvh:number>
             <tvh:muxandservicename>Test SD</tvh:muxandservicename>
             <tvh:channelremotetimeshift>${remote}</tvh:channelremotetimeshift>
-            <tvh:tags><tvh:tag>News</tvh:tag></tvh:tags>
+            <tvh:tags><tvh:tag sortIndex="10">News</tvh:tag></tvh:tags>
           </tvh:Channel>
           ${second ? `<tvh:Channel serviceRef="service1" instanceId="stream2">
             <tvh:network>Test Network</tvh:network><tvh:number>12</tvh:number>
             <tvh:muxandservicename>Test HD</tvh:muxandservicename>
             <tvh:enabled>false</tvh:enabled>
             <tvh:channelremotetimeshift>true</tvh:channelremotetimeshift>
+            <tvh:tags><tvh:tag sortIndex="2">Sport</tvh:tag></tvh:tags>
           </tvh:Channel>` : ''}
         </tvh:Channels>
       </ServiceList>`
@@ -122,10 +123,13 @@ describe('DvbNetworksView Force Scan', () => {
       expect(stubs.apiMock).toHaveBeenCalledWith('mpegts/network/import_dvbi', {
         name: 'Test Network',
         max_streams: 2,
+        max_timeout: 15,
         pnetworkname: 'Provider',
         nid: 42,
         epgauto_default: 0,
+        epg_scan: 0,
         ignore_chnum: 1,
+        tag_indexes: [{ name: 'News', index: 10 }],
         entries: [expect.objectContaining({
           iptv_url: 'rtsp://example.test/stream',
           iptv_sname: 'Test',
@@ -136,6 +140,57 @@ describe('DvbNetworksView Force Scan', () => {
         })],
       })
       expect(stubs.toast.success).toHaveBeenCalled()
+    })
+
+    it('previews network settings and each stream’s imported metadata', async () => {
+      const content = xml(true, true).replace(
+        '<tvh:muxandservicename>Test SD</tvh:muxandservicename>',
+        `<tvh:muxandservicename>Test SD</tvh:muxandservicename>
+         <tvh:epgid>123</tvh:epgid><tvh:logo>https://example.test/icon.png</tvh:logo>
+         <tvh:interface>eth0</tvh:interface>
+         <tvh:muxretransmissionurl>rtsp://example.test/replay</tvh:muxretransmissionurl>
+         <tvh:muxstreamingpriority>8</tvh:muxstreamingpriority><tvh:muxrtcp>true</tvh:muxrtcp>
+         <tvh:servicetypeoverride>2</tvh:servicetypeoverride>`,
+      )
+      const wrapper = await selectFile(content)
+      const network = wrapper.get('.dvb-networks__import-network').text()
+      for (const value of ['Provider', '42', '15', 'News: 10', 'Sport: 2']) {
+        expect(network).toContain(value)
+      }
+      const rows = wrapper.findAll('tbody tr')
+      const headers = wrapper.findAll('thead th').map((header) => header.text())
+      const cells = (row: typeof rows[number]) =>
+        Object.fromEntries(row.findAll('td').map((cell, index) => [headers[index], cell.text()]))
+      expect(cells(rows[0]!)).toMatchObject({
+        Number: '12',
+        Channel: 'Test',
+        Tags: 'News',
+        'Mux / service': 'Test SD',
+        'Type override': 'SD TV',
+        'Icon URL': 'https://example.test/icon.png',
+        Network: 'Test Network',
+        'Stream URL': 'rtsp://example.test/stream',
+        'EPG ID': '123',
+        Interface: 'eth0',
+        'Retransmission URL': 'rtsp://example.test/replay',
+        'Streaming priority': '8',
+        'Send RTCP status reports': 'Yes',
+        'Initially enabled': 'Yes',
+        'Remote timeshift': 'Not imported',
+      })
+      expect(cells(rows[1]!)).toMatchObject({
+        Tags: 'Sport', 'Type override': 'Override disabled', 'Initially enabled': 'No',
+      })
+      expect(stubs.apiMock).not.toHaveBeenCalled()
+      await wrapper.get('button.dvb-networks__import-confirm').trigger('click')
+      await flushPromises()
+      expect(stubs.apiMock).toHaveBeenCalledWith(
+        'mpegts/network/import_dvbi', expect.objectContaining({
+          entries: [expect.objectContaining({
+            dvbi_service_type: 3, iptv_send_reports: 1, spriority: 8,
+          })],
+        }),
+      )
     })
 
     it('does not import when the user declines the remote timeshift warning', async () => {
@@ -160,14 +215,44 @@ describe('DvbNetworksView Force Scan', () => {
       )
     })
 
+    it('preserves the legacy timeout when maxTimeout is absent', async () => {
+      await importFile(xml().replace(' maxTimeout="15"', ''))
+      expect(stubs.apiMock).toHaveBeenCalledWith(
+        'mpegts/network/import_dvbi', expect.objectContaining({ max_timeout: 0 }),
+      )
+    })
+
+    it('enables EPG scanning for legacy files without epgScan', async () => {
+      await importFile(xml().replace(' epgScan="false"', ''))
+      expect(stubs.apiMock).toHaveBeenCalledWith(
+        'mpegts/network/import_dvbi', expect.objectContaining({ epg_scan: 1 }),
+      )
+    })
+
+    it('leaves legacy tag indexes unspecified', async () => {
+      await importFile(xml().replace(' sortIndex="10"', ''))
+      expect(stubs.apiMock).toHaveBeenCalledWith(
+        'mpegts/network/import_dvbi', expect.objectContaining({ tag_indexes: [] }),
+      )
+    })
+
+    it.each(['', '-1', '4294967296', 'invalid'])(
+      'rejects invalid tag sort index %j',
+      async (value) => {
+        await selectFile(xml().replace('sortIndex="10"', `sortIndex="${value}"`))
+        expect(stubs.apiMock).not.toHaveBeenCalled()
+        expect(showError).toHaveBeenCalled()
+      },
+    )
+
     it('uses existing network defaults when optional settings are absent', async () => {
       await importFile(xml().replace(
-        ' providerNetworkName="Provider" networkId="42"\n          autoMapEpg="false" ' +
+        ' providerNetworkName="Provider" networkId="42"\n          autoMapEpg="false" epgScan="false" ' +
         'ignoreChannelNumbers="true"', '',
       ))
       expect(stubs.apiMock).toHaveBeenCalledWith(
         'mpegts/network/import_dvbi', expect.objectContaining({
-          pnetworkname: '', nid: 0, epgauto_default: 1, ignore_chnum: 0,
+          pnetworkname: '', nid: 0, epgauto_default: 1, epg_scan: 1, ignore_chnum: 0,
         }),
       )
     })
@@ -177,7 +262,13 @@ describe('DvbNetworksView Force Scan', () => {
       ['networkId="42"', 'networkId="65536"'],
       ['networkId="42"', 'networkId=""'],
       ['autoMapEpg="false"', 'autoMapEpg="invalid"'],
+      ['epgScan="false"', 'epgScan="invalid"'],
+      ['epgScan="false"', 'epgScan=""'],
       ['ignoreChannelNumbers="true"', 'ignoreChannelNumbers=""'],
+      ['maxTimeout="15"', 'maxTimeout=""'],
+      ['maxTimeout="15"', 'maxTimeout="-1"'],
+      ['maxTimeout="15"', 'maxTimeout="2147483648"'],
+      ['maxTimeout="15"', 'maxTimeout="invalid"'],
     ])('rejects invalid network metadata %s', async (original, replacement) => {
       await selectFile(xml().replace(original, replacement))
       expect(stubs.apiMock).not.toHaveBeenCalled()
@@ -188,6 +279,13 @@ describe('DvbNetworksView Force Scan', () => {
       await importFile(xml().replace('maxStreams="2"', `maxStreams="${value}"`))
       expect(stubs.apiMock).toHaveBeenCalledWith(
         'mpegts/network/import_dvbi', expect.objectContaining({ max_streams: Number(value) }),
+      )
+    })
+
+    it.each(['0', '2147483647'])('imports the valid timeout %s', async (value) => {
+      await importFile(xml().replace('maxTimeout="15"', `maxTimeout="${value}"`))
+      expect(stubs.apiMock).toHaveBeenCalledWith(
+        'mpegts/network/import_dvbi', expect.objectContaining({ max_timeout: Number(value) }),
       )
     })
 
@@ -221,6 +319,7 @@ describe('DvbNetworksView Force Scan', () => {
       expect(stubs.apiMock).toHaveBeenCalledWith(
         'mpegts/network/import_dvbi', expect.objectContaining({
           max_streams: 2,
+          tag_indexes: [{ name: 'Sport', index: 2 }],
           entries: [expect.objectContaining({
             iptv_url: 'rtsp://example.test/hd', iptv_muxname: 'Test HD', enabled: 1,
           })],

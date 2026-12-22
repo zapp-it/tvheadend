@@ -26,8 +26,11 @@ declare function tvhParseDvbi(
   remote: boolean
   remoteEntries: boolean[]
   maxStreams: number
+  maxTimeout: number
+  tagIndexes: { name: string; index: number }[]
   providerNetworkName: string
   networkId: number
   autoMapEpg: number
+  epgScan: number
   ignoreChannelNumbers: number
 }

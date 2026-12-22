@@ -14,13 +14,14 @@ var xml = '<ServiceList xmlns="urn:dvb:metadata:servicediscovery:2024" ' +
   '<UniqueIdentifier>urn:test:1</UniqueIdentifier><ServiceName>Channel</ServiceName>' +
   '<ServiceInstance id="one"><RTSPDeliveryParameters>' +
   '<RTSPURL>rtsp://127.0.0.1/test</RTSPURL></RTSPDeliveryParameters>' +
-  '</ServiceInstance></Service><t:Channels maxStreams="2" providerNetworkName="Provider" ' +
-  'networkId="42" autoMapEpg="false" ignoreChannelNumbers="true">' +
+  '</ServiceInstance></Service><t:Channels maxStreams="2" maxTimeout="15" ' +
+  'providerNetworkName="Provider" ' +
+  'networkId="42" autoMapEpg="false" epgScan="false" ignoreChannelNumbers="true">' +
   '<t:Channel serviceRef="urn:test:1" instanceId="one">' +
   '<t:number>42</t:number><t:muxstreamingpriority>3</t:muxstreamingpriority>' +
   '<t:muxrtcp>true</t:muxrtcp><t:servicetypeoverride>2</t:servicetypeoverride>' +
   '<t:channelremotetimeshift>true</t:channelremotetimeshift>' +
-  '<t:tags><t:tag>One</t:tag><t:tag>Two</t:tag></t:tags>' +
+  '<t:tags><t:tag sortIndex="0">One</t:tag><t:tag sortIndex="4294967295">Two</t:tag></t:tags>' +
   '</t:Channel></t:Channels></ServiceList>';
 var failures = [];
 
@@ -35,9 +36,20 @@ var data = tvheadend.parseDvbi(xml);
 check('metadata', data.entries.length === 1 && data.entries[0].channel_number === '42' &&
   data.entries[0].spriority === 3 && data.entries[0].iptv_send_reports === 1 &&
   data.entries[0].dvbi_service_type === 3 && data.entries[0].iptv_tags === 'One\nTwo' &&
-  data.remote && data.maxStreams === 2 && data.providerNetworkName === 'Provider' &&
-  data.networkId === 42 && data.autoMapEpg === 0 && data.ignoreChannelNumbers === 1);
+  data.remote && data.maxStreams === 2 && data.maxTimeout === 15 &&
+  data.providerNetworkName === 'Provider' &&
+  data.networkId === 42 && data.autoMapEpg === 0 && data.epgScan === 0 &&
+  data.ignoreChannelNumbers === 1 && data.tagIndexes.length === 2 &&
+  data.tagIndexes[0].index === 0 && data.tagIndexes[1].index === 4294967295);
 check('unlimited default', tvheadend.parseDvbi(xml.replace(' maxStreams="2"', '')).maxStreams === 0);
+check('legacy timeout default', tvheadend.parseDvbi(xml.replace(' maxTimeout="15"', '')).maxTimeout === 0);
+check('legacy EPG scan default', tvheadend.parseDvbi(xml.replace(' epgScan="false"', '')).epgScan === 1);
+rejects('invalid EPG scan', xml.replace('epgScan="false"', 'epgScan="invalid"'));
+rejects('invalid tag sort index', xml.replace('sortIndex="0"', 'sortIndex="-1"'));
+rejects('conflicting tag sort indexes',
+  xml.replace('<t:tag sortIndex="4294967295">Two</t:tag>',
+              '<t:tag sortIndex="1">One</t:tag>'));
+rejects('invalid timeout', xml.replace('maxTimeout="15"', 'maxTimeout="-1"'));
 rejects('invalid stream limit', xml.replace('maxStreams="2"', 'maxStreams="-1"'));
 rejects('invalid network ID', xml.replace('networkId="42"', 'networkId="65536"'));
 check('namespace prefix', tvheadend.parseDvbi(xml.replace(/xmlns:t=/g, 'xmlns:alt=')
@@ -47,6 +59,28 @@ rejects('unmatched reference', xml.replace('serviceRef="urn:test:1"', 'serviceRe
 rejects('duplicate reference', xml.replace(/(<t:Channel[\s\S]*?<\/t:Channel>)/, '$1$1'));
 rejects('invalid boolean', xml.replace('<t:muxrtcp>true', '<t:muxrtcp>maybe'));
 rejects('unsupported delivery', xml.replace(/RTSPDeliveryParameters/g, 'UnknownDelivery'));
+var grid, payload;
+var createElement = document.createElement;
+var originalFileReader = window.FileReader;
+tvheadend.network_list = {};
+tvheadend.idnode_grid = function(panel, config) { grid = config; };
+tvheadend.Ajax = function(request) { payload = request.params; };
+window.Ext = {
+  encode: JSON.stringify,
+  Msg: { confirm: function(title, message, callback) { callback('yes'); } }
+};
+document.createElement = function() {
+  return { files: [{}], click: function() { this.onchange(); } };
+};
+window.FileReader = function() {
+  this.readAsText = function() { this.result = xml; this.onload(); };
+};
+tvheadend.networks(null, 0);
+grid.tbar[1].callback(null, null, { reload: function() {} });
+check('classic import settings', payload && payload.max_timeout === 15 && payload.epg_scan === 0 &&
+  JSON.parse(payload.tag_indexes).length === 2);
+document.createElement = createElement;
+window.FileReader = originalFileReader;
 document.getElementById('result').textContent = failures.length ?
   'FAILED: ' + failures.join(', ') : 'PASS';
 </script>
