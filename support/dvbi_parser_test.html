@@ -13,12 +13,13 @@ var xml = '<ServiceList xmlns="urn:dvb:metadata:servicediscovery:2024" ' +
   '<UniqueIdentifier>urn:test:1</UniqueIdentifier><ServiceName>Channel</ServiceName>' +
   '<ServiceInstance id="one"><RTSPDeliveryParameters>' +
   '<RTSPURL>rtsp://127.0.0.1/test</RTSPURL></RTSPDeliveryParameters>' +
-  '</ServiceInstance></Service><t:Channel serviceRef="urn:test:1" instanceId="one">' +
+  '</ServiceInstance></Service><t:Channels maxStreams="2">' +
+  '<t:Channel serviceRef="urn:test:1" instanceId="one">' +
   '<t:number>42</t:number><t:muxstreamingpriority>3</t:muxstreamingpriority>' +
   '<t:muxrtcp>true</t:muxrtcp><t:servicetypeoverride>2</t:servicetypeoverride>' +
   '<t:channelremotetimeshift>true</t:channelremotetimeshift>' +
-  '<t:tags><t:tag>One</t:tag><t:tag>Two</t:tag></t:tags>' +
-  '</t:Channel></ServiceList>';
+  '<t:tags><t:tag sortIndex="0">One</t:tag><t:tag sortIndex="4">Two</t:tag></t:tags>' +
+  '</t:Channel></t:Channels></ServiceList>';
 var failures = [];
 
 function check(name, condition) {
@@ -32,13 +33,27 @@ var data = tvheadend.parseDvbi(xml);
 check('metadata', data.entries.length === 1 && data.entries[0].channel_number === '42' &&
   data.entries[0].spriority === 3 && data.entries[0].iptv_send_reports === 1 &&
   data.entries[0].dvbi_service_type === 3 && data.entries[0].iptv_tags === 'One\nTwo' &&
-  data.remote);
+  data.remote && data.maxStreams === 2 && data.tagIndexes.length === 2 &&
+  data.tagIndexes[0].name === 'One' && data.tagIndexes[0].index === 0 &&
+  data.tagIndexes[1].name === 'Two' && data.tagIndexes[1].index === 4);
+check('legacy tags', tvheadend.parseDvbi(xml.replace(/ sortIndex="\d+"/g, ''))
+  .tagIndexes.length === 0);
+rejects('invalid tag index', xml.replace('sortIndex="4"', 'sortIndex="-1"'));
+rejects('empty tag index', xml.replace('sortIndex="4"', 'sortIndex=""'));
+rejects('oversized tag index', xml.replace('sortIndex="4"', 'sortIndex="4294967296"'));
+rejects('conflicting tag indexes', xml.replace('<t:tag sortIndex="4">Two</t:tag>',
+  '<t:tag sortIndex="4">One</t:tag>'));
+check('legacy stream limit', tvheadend.parseDvbi(xml.replace(' maxStreams="2"', ''))
+  .maxStreams === 0);
 check('namespace prefix', tvheadend.parseDvbi(xml.replace(/xmlns:t=/g, 'xmlns:alt=')
   .replace(/<t:/g, '<alt:').replace(/<\/t:/g, '</alt:')).entries.length === 1);
 rejects('malformed XML', xml.replace('</ServiceList>', '</Invalid>'));
 rejects('unmatched reference', xml.replace('serviceRef="urn:test:1"', 'serviceRef="missing"'));
 rejects('duplicate reference', xml.replace(/(<t:Channel[\s\S]*?<\/t:Channel>)/, '$1$1'));
 rejects('invalid boolean', xml.replace('<t:muxrtcp>true', '<t:muxrtcp>maybe'));
+rejects('invalid stream limit', xml.replace('maxStreams="2"', 'maxStreams="-1"'));
+rejects('empty stream limit', xml.replace('maxStreams="2"', 'maxStreams=""'));
+rejects('oversized stream limit', xml.replace('maxStreams="2"', 'maxStreams="2147483648"'));
 rejects('unsupported delivery', xml.replace(/RTSPDeliveryParameters/g, 'UnknownDelivery'));
 document.getElementById('result').textContent = failures.length ?
   'FAILED: ' + failures.join(', ') : 'PASS';

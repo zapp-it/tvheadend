@@ -5,7 +5,9 @@ tvheadend.parseDvbi = function(text)
     var doc = new DOMParser().parseFromString(text, 'application/xml');
     var root = doc.documentElement;
     var services, extensions, lcns, extensionMap = Object.create(null);
+    var channelGroups, maxStreams = 0;
     var lcnMap = Object.create(null), entries = [], remote = false;
+    var tagIndexes = Object.create(null);
     var network = '', i, j;
 
     function children(parent, ns, name) {
@@ -48,6 +50,16 @@ tvheadend.parseDvbi = function(text)
     if (!root || root.localName !== 'ServiceList' || root.namespaceURI !== dvb ||
         doc.getElementsByTagName('parsererror').length)
         throw new Error(_('Invalid DVB-I ServiceList XML.'));
+
+    channelGroups = children(root, tvh, 'Channels');
+    if (channelGroups.length > 1)
+        throw new Error(_('Duplicate DVB-I channel groups.'));
+    if (channelGroups.length && channelGroups[0].hasAttribute('maxStreams')) {
+        var maxStreamsText = channelGroups[0].getAttribute('maxStreams');
+        if (!/^\d+$/.test(maxStreamsText))
+            throw new Error(_('Invalid DVB-I maximum stream count.'));
+        maxStreams = number(maxStreamsText, 0, 0, 2147483647);
+    }
 
     extensions = root.getElementsByTagNameNS(tvh, 'Channel');
     for (i = 0; i < extensions.length; i++) {
@@ -109,6 +121,16 @@ tvheadend.parseDvbi = function(text)
                     var tag = tagNodes[n].textContent.trim();
                     if (tag.indexOf('\n') >= 0 || tag.indexOf('\r') >= 0)
                         throw new Error(_('Invalid DVB-I tag.'));
+                    if (tagNodes[n].hasAttribute('sortIndex')) {
+                        var indexText = tagNodes[n].getAttribute('sortIndex');
+                        var tagKey = tag.toLowerCase();
+                        if (!tag || !/^\d+$/.test(indexText))
+                            throw new Error(_('Invalid DVB-I tag sort index.'));
+                        var tagIndex = number(indexText, 0, 0, 4294967295);
+                        if (tagIndexes[tagKey] && tagIndexes[tagKey].index !== tagIndex)
+                            throw new Error(_('Conflicting DVB-I tag sort indexes.'));
+                        tagIndexes[tagKey] = { name: tag, index: tagIndex };
+                    }
                     if (tag) tags.push(tag);
                 }
                 channelNetwork = value(ext, tvh, 'network');
@@ -139,7 +161,9 @@ tvheadend.parseDvbi = function(text)
     if (!entries.length || Object.keys(extensionMap).length)
         throw new Error(_('DVB-I channel references do not match its services.'));
     return { name: network || value(root, dvb, 'Name') || 'DVB-I', entries: entries,
-             remote: remote };
+             maxStreams: maxStreams, tagIndexes: Object.keys(tagIndexes).map(function(key) {
+                 return tagIndexes[key];
+             }), remote: remote };
 };
 
 /*
@@ -229,7 +253,9 @@ tvheadend.networks = function(panel, index)
                     var submit = function() {
                         tvheadend.Ajax({
                             url: 'api/mpegts/network/import_dvbi',
-                            params: { name: data.name, entries: Ext.encode(data.entries) },
+                            params: { name: data.name, entries: Ext.encode(data.entries),
+                                      max_streams: data.maxStreams,
+                                      tag_indexes: Ext.encode(data.tagIndexes) },
                             success: function() {
                                 store.reload();
                                 Ext.Msg.alert(_('Import DVB-I'),

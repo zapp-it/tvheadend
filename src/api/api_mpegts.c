@@ -24,6 +24,7 @@
 #include "input.h"
 #if ENABLE_IPTV
 #include "bouquet.h"
+#include "channels.h"
 #include "url.h"
 #endif
 #if ENABLE_MPEGTS_DVB
@@ -151,17 +152,59 @@ api_mpegts_network_import_dvbi
   const char *name = htsmsg_get_str(args, "name"), *s;
   char *end;
   htsmsg_t *entries = htsmsg_get_list(args, "entries"), *entry, *conf;
-  htsmsg_field_t *f;
+  htsmsg_t *tag_indexes = htsmsg_get_list(args, "tag_indexes");
+  htsmsg_field_t *f, *other, *index_field;
   mpegts_network_t *mn;
   mpegts_mux_t *mm;
   bouquet_t *bq;
+  channel_tag_t *tag;
   url_t url;
-  int i, count = 0, value, err = EINVAL;
-  long channel_number;
+  int i, count = 0, tag_count = 0, value, err = EINVAL;
+  int32_t max_streams = 0;
+  uint32_t tag_index;
+  long channel_number, parsed_streams;
   char source[128];
 
   if (!name || !*name || !entries)
     return EINVAL;
+  if (htsmsg_field_find(args, "tag_indexes") && !tag_indexes)
+    return EINVAL;
+  if (tag_indexes) {
+    HTSMSG_FOREACH(f, tag_indexes) {
+      entry = htsmsg_field_get_map(f);
+      if (!entry || !(s = htsmsg_get_str(entry, "name")) || !*s ||
+          strchr(s, '\n') || strchr(s, '\r') ||
+          !(index_field = htsmsg_field_find(entry, "index")) ||
+          index_field->hmf_type != HMF_S64 ||
+          htsmsg_get_u32(entry, "index", &tag_index) || ++tag_count > 1000)
+        return EINVAL;
+      HTSMSG_FOREACH(other, tag_indexes) {
+        htsmsg_t *other_entry;
+        const char *other_name;
+        if (other == f)
+          break;
+        other_entry = htsmsg_field_get_map(other);
+        other_name = htsmsg_get_str(other_entry, "name");
+        if (!strcasecmp(s, other_name))
+          return EINVAL;
+      }
+    }
+  }
+  if (htsmsg_field_find(args, "max_streams")) {
+    s = htsmsg_get_str(args, "max_streams");
+    if (s) {
+      if (!*s || strspn(s, "0123456789") != strlen(s))
+        return EINVAL;
+      errno = 0;
+      parsed_streams = strtol(s, &end, 10);
+      if (errno || *end || parsed_streams > INT32_MAX)
+        return EINVAL;
+      max_streams = parsed_streams;
+    } else if (htsmsg_get_s32(args, "max_streams", &max_streams) ||
+               max_streams < 0) {
+      return EINVAL;
+    }
+  }
 
   HTSMSG_FOREACH(f, entries) {
     entry = htsmsg_field_get_map(f);
@@ -223,6 +266,7 @@ api_mpegts_network_import_dvbi
   htsmsg_add_bool(conf, "enabled", 0);
   htsmsg_add_bool(conf, "bouquet", 1);
   htsmsg_add_bool(conf, "dvbi_map_after_scan", 1);
+  htsmsg_add_u32(conf, "max_streams", max_streams);
   mn = mpegts_network_build("iptv_network", conf);
   htsmsg_destroy(conf);
   if (!mn)
@@ -253,6 +297,15 @@ api_mpegts_network_import_dvbi
   bq->bq_mapnolcn = 1;
   bq->bq_chtag = 0;
   idnode_changed(&bq->bq_id);
+  if (tag_indexes) {
+    HTSMSG_FOREACH(f, tag_indexes) {
+      entry = htsmsg_field_get_map(f);
+      tag = channel_tag_find_by_name(htsmsg_get_str(entry, "name"), 1);
+      htsmsg_get_u32(entry, "index", &tag_index);
+      tag->ct_index = tag_index;
+      idnode_changed(&tag->ct_id);
+    }
+  }
   mn->mn_enabled = 1;
   idnode_changed(&mn->mn_id);
   mpegts_network_bouquet_trigger(mn, 0);

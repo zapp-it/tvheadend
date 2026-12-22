@@ -24,6 +24,11 @@ ServiceList and creates a separate IPTV network. RTSP and multicast
 transport streams are supported. The importer also reads WBA Tvheadend
 metadata for channel numbers, tags, EPG IDs, icons, interfaces, streaming
 priority, RTCP, retransmission URLs and service type overrides.
+The optional WBA `maxStreams` value sets the maximum number of input streams
+on the new network; zero means unlimited.
+Optional WBA tag sort indexes are applied to the matching Tvheadend tags,
+including existing tags shared with other networks. Tags without an index keep
+their current sort order.
 
 The network's bouquet maps services to channels after the mux scan
 succeeds, including Tvheadend's partial-success result. EPG IDs are
