@@ -83,7 +83,8 @@ static void
 tvh_codec_profile_create2(htsmsg_field_t *config)
 {
     htsmsg_t *conf = NULL;
-    const char *name = NULL;
+    const char *name = NULL, *codec_name = NULL;
+    TVHCodec *codec;
 
     if ((conf = htsmsg_field_get_map(config)) != NULL) {
         name = htsmsg_get_str(conf, "name");
@@ -91,6 +92,13 @@ tvh_codec_profile_create2(htsmsg_field_t *config)
             return;
         if (tvh_codec_profile_find(name))
             return;
+        if (htsmsg_get_bool_or_default(conf, "optional", 0) &&
+            (codec_name = htsmsg_get_str(conf, "codec_name")) &&
+            (!(codec = tvh_codec_find(codec_name)) || !tvh_codec_is_enabled(codec))) {
+            tvhdebug(LS_CODEC, "skipping default codec profile '%s': encoder '%s' unavailable",
+                     name, codec_name);
+            return;
+        }
         if (tvh_codec_profile_create(conf, NULL, 1))
           tvherror(LS_CODEC, "unable to create codec profile from config tree: '%s'",
                    (name = htsmsg_get_str(conf, "name")) ? name : "<unknown>");

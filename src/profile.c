@@ -2886,6 +2886,15 @@ profile_init(void)
         continue;
       pro = profile_find_by_name2(name, NULL, 1);
       if (pro == NULL || strcmp(profile_get_name(pro), name)) {
+        if (htsmsg_get_bool_or_default(e, "optional", 0)) {
+          TVHCodecProfile *video = codec_find_profile(htsmsg_get_str(e, "pro_vcodec"));
+          TVHCodecProfile *audio = codec_find_profile(htsmsg_get_str(e, "pro_acodec"));
+          if (!video || !audio || !tvh_codec_profile_get_avcodec(video) ||
+              !tvh_codec_profile_get_avcodec(audio)) {
+            tvhdebug(LS_PROFILE, "skipping default profile '%s': encoder unavailable", name);
+            continue;
+          }
+        }
 transcoder_create:
         htsmsg_add_str(e, "class", "profile-transcode");
         if (!htsmsg_field_find(e, "enabled"))

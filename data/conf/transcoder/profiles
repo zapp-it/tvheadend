@@ -26,5 +26,107 @@
 	"pro_vcodec": "webtv-h264",
 	"pro_acodec": "webtv-vorbis",
 	"container": 9
+    },
+    {
+	"comment": "WEBTV profile VP8 VAAPI/Vorbis/WEBM",
+	"name": "webtv-vp8-vaapi-vorbis-webm",
+	"pro_vcodec": "webtv-vp8-vaapi",
+	"pro_acodec": "webtv-vorbis",
+	"container": 6,
+	"enabled": false,
+	"optional": true
+    },
+    {
+	"comment": "WEBTV profile VP8 Software/Vorbis/WEBM",
+	"name": "webtv-vp8-software-vorbis-webm",
+	"pro_vcodec": "webtv-vp8",
+	"pro_acodec": "webtv-vorbis",
+	"container": 6,
+	"optional": true
+    },
+    {
+	"comment": "WEBTV profile VP9 VAAPI/Vorbis/WEBM",
+	"name": "webtv-vp9-vaapi-vorbis-webm",
+	"pro_vcodec": "webtv-vp9-vaapi",
+	"pro_acodec": "webtv-vorbis",
+	"container": 6,
+	"enabled": false,
+	"optional": true
+    },
+    {
+	"comment": "WEBTV profile VP9 Software/Vorbis/WEBM",
+	"name": "webtv-vp9-software-vorbis-webm",
+	"pro_vcodec": "webtv-vp9",
+	"pro_acodec": "webtv-vorbis",
+	"container": 6,
+	"optional": true
+    },
+    {
+	"comment": "WEBTV profile H264 VAAPI/AAC/Matroska",
+	"name": "webtv-h264-vaapi-aac-matroska",
+	"pro_vcodec": "webtv-h264-vaapi",
+	"pro_acodec": "webtv-aac",
+	"container": 1,
+	"enabled": false,
+	"optional": true
+    },
+    {
+	"comment": "WEBTV profile H264 Software/AAC/Matroska",
+	"name": "webtv-h264-software-aac-matroska",
+	"pro_vcodec": "webtv-h264",
+	"pro_acodec": "webtv-aac",
+	"container": 1,
+	"optional": true
+    },
+    {
+	"comment": "WEBTV profile H264 VAAPI/AAC/MP4",
+	"name": "webtv-h264-vaapi-aac-mp4",
+	"pro_vcodec": "webtv-h264-vaapi",
+	"pro_acodec": "webtv-aac",
+	"container": 9,
+	"enabled": false,
+	"optional": true
+    },
+    {
+	"comment": "WEBTV profile H264 Software/AAC/MP4",
+	"name": "webtv-h264-software-aac-mp4",
+	"pro_vcodec": "webtv-h264",
+	"pro_acodec": "webtv-aac",
+	"container": 9,
+	"optional": true
+    },
+    {
+	"comment": "WEBTV profile HEVC VAAPI/AAC/Matroska",
+	"name": "webtv-hevc-vaapi-aac-matroska",
+	"pro_vcodec": "webtv-hevc-vaapi",
+	"pro_acodec": "webtv-aac",
+	"container": 1,
+	"enabled": false,
+	"optional": true
+    },
+    {
+	"comment": "WEBTV profile HEVC Software/AAC/Matroska",
+	"name": "webtv-hevc-software-aac-matroska",
+	"pro_vcodec": "webtv-hevc",
+	"pro_acodec": "webtv-aac",
+	"container": 1,
+	"optional": true
+    },
+    {
+	"comment": "WEBTV profile HEVC VAAPI/AAC/MP4",
+	"name": "webtv-hevc-vaapi-aac-mp4",
+	"pro_vcodec": "webtv-hevc-vaapi",
+	"pro_acodec": "webtv-aac",
+	"container": 9,
+	"enabled": false,
+	"optional": true
+    },
+    {
+	"comment": "WEBTV profile HEVC Software/AAC/MP4",
+	"name": "webtv-hevc-software-aac-mp4",
+	"pro_vcodec": "webtv-hevc",
+	"pro_acodec": "webtv-aac",
+	"container": 9,
+	"optional": true
     }
 ]

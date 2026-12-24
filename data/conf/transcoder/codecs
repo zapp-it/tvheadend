@@ -23,5 +23,85 @@
 	"description": "WEBTV codec AAC",
 	"name": "webtv-aac",
 	"codec_name": "aac"
+    },
+    {
+	"description": "WEBTV codec VP8 VAAPI",
+	"name": "webtv-vp8-vaapi",
+	"codec_name": "vp8_vaapi",
+	"height": 384,
+	"bit_rate": 1500,
+	"max_bit_rate": 2000,
+	"hwaccel": true,
+	"hwaccel_details": 1,
+	"optional": true
+    },
+    {
+	"description": "WEBTV codec VP9",
+	"name": "webtv-vp9",
+	"codec_name": "libvpx-vp9",
+	"height": 384,
+	"deadline": 1,
+	"crf": 28,
+	"cpu-used": 8,
+	"optional": true
+    },
+    {
+	"description": "WEBTV codec VP9 VAAPI",
+	"name": "webtv-vp9-vaapi",
+	"codec_name": "vp9_vaapi",
+	"height": 384,
+	"bit_rate": 1500,
+	"max_bit_rate": 2000,
+	"hwaccel": true,
+	"hwaccel_details": 1,
+	"optional": true
+    },
+    {
+	"description": "WEBTV codec H264 VAAPI",
+	"name": "webtv-h264-vaapi",
+	"codec_name": "h264_vaapi",
+	"height": 384,
+	"bit_rate": 1500,
+	"max_bit_rate": 2000,
+	"hwaccel": true,
+	"hwaccel_details": 1,
+	"optional": true
+    },
+    {
+	"description": "WEBTV codec HEVC",
+	"name": "webtv-hevc",
+	"codec_name": "libx265",
+	"height": 384,
+	"preset": "faster",
+	"tune": "zerolatency",
+	"optional": true
+    },
+    {
+	"description": "WEBTV codec HEVC VAAPI",
+	"name": "webtv-hevc-vaapi",
+	"codec_name": "hevc_vaapi",
+	"height": 384,
+	"bit_rate": 1500,
+	"max_bit_rate": 2000,
+	"hwaccel": true,
+	"hwaccel_details": 1,
+	"optional": true
+    },
+    {
+	"description": "WEBTV codec libVorbis",
+	"name": "webtv-libvorbis",
+	"codec_name": "libvorbis",
+	"channel_layout": 3,
+	"optional": true
+    },
+    {
+	"description": "WEBTV codec libOpus",
+	"name": "webtv-libopus",
+	"codec_name": "libopus",
+	"bit_rate": 128,
+	"vbr": 2,
+	"complexity": 10,
+	"channel_layout": 3,
+	"optional": true
     }
 ]
